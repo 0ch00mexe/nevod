@@ -73,8 +73,8 @@ class GoogleDriveProvider(Provider):
             [
                 RemoteFile(
                     rel_path=file_id,
-                    get_url=lambda fid=file_id: self._direct_file_url(
-                        fid, session, allow_private=allow_private, allowed_hosts=allowed
+                    get_url=lambda s, fid=file_id: self._direct_file_url(
+                        fid, s, allow_private=allow_private, allowed_hosts=allowed
                     ),
                     name_from_response=True,
                     allowed_hosts=allowed,
@@ -199,8 +199,8 @@ class GoogleDriveProvider(Provider):
             out.append(
                 RemoteFile(
                     rel_path=rel,
-                    get_url=lambda _fid=fid: self._direct_file_url(
-                        _fid, session, allow_private=allow_private, allowed_hosts=allowed_hosts
+                    get_url=lambda s, _fid=fid: self._direct_file_url(
+                        _fid, s, allow_private=allow_private, allowed_hosts=allowed_hosts
                     ),
                     allowed_hosts=allowed_hosts,
                 )

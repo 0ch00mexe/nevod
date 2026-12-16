@@ -216,8 +216,8 @@ class MegaProvider(Provider):
                     RemoteFile(
                         rel_path=name,
                         size=size,
-                        get_url=lambda: self._fetch_file_url(
-                            session, {"a": "g", "g": 1, "ssl": 2, "p": root_id}, None,
+                        get_url=lambda s: self._fetch_file_url(
+                            s, {"a": "g", "g": 1, "ssl": 2, "p": root_id}, None,
                             allow_private=allow_private, allowed_hosts=allowed,
                         ),
                         allow_resume=False,
@@ -271,8 +271,8 @@ class MegaProvider(Provider):
                     RemoteFile(
                         rel_path=name,
                         size=int(node.get("s", 0)),
-                        get_url=lambda _h=sub_id: self._fetch_file_url(
-                            session, {"a": "g", "g": 1, "ssl": 2, "n": _h}, root_id,
+                        get_url=lambda s, _h=sub_id: self._fetch_file_url(
+                            s, {"a": "g", "g": 1, "ssl": 2, "n": _h}, root_id,
                             allow_private=allow_private, allowed_hosts=allowed,
                         ),
                         allow_resume=False,
@@ -333,8 +333,8 @@ class MegaProvider(Provider):
                     RemoteFile(
                         rel_path=f"{prefix}{name}",
                         size=int(node.get("s", 0)),
-                        get_url=lambda _h=child_h: self._fetch_file_url(
-                            session, {"a": "g", "g": 1, "ssl": 2, "n": _h}, root_id,
+                        get_url=lambda s, _h=child_h: self._fetch_file_url(
+                            s, {"a": "g", "g": 1, "ssl": 2, "n": _h}, root_id,
                             allow_private=allow_private, allowed_hosts=allowed_hosts,
                         ),
                         allow_resume=False,

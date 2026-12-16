@@ -109,8 +109,8 @@ class MailRuProvider(Provider):
         return RemoteFile(
             rel_path=rel,
             size=item.get("size"),
-            get_url=lambda _wl=wl: self._download_url(
-                session, _wl, allow_private=allow_private, allowed_hosts=allowed_hosts
+            get_url=lambda s, _wl=wl: self._download_url(
+                s, _wl, allow_private=allow_private, allowed_hosts=allowed_hosts
             ),
             allowed_hosts=allowed_hosts,
         )

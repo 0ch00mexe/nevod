@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 APP_NAME = "Nevod"
 APP_SLUG = "nevod"
 APP_TITLE_RU = "Невод"
@@ -57,4 +57,25 @@ MEGA_ALLOWED_HOSTS = (
     "mega.co.nz",
     "mega.nz",
     "mega.io",
+)
+WETRANSFER_ALLOWED_HOSTS = (
+    "wetransfer.com",
+    "we.tl",
+    "wetransfer.net",
+    "amazonaws.com",
+    "cloudfront.net",
+)
+MEDIAFIRE_ALLOWED_HOSTS = (
+    "mediafire.com",
+)
+PIXELDRAIN_ALLOWED_HOSTS = (
+    "pixeldrain.com",
+)
+GOFILE_ALLOWED_HOSTS = (
+    "gofile.io",
+)
+GITHUB_ALLOWED_HOSTS = (
+    "github.com",
+    "api.github.com",
+    "githubusercontent.com",
 )

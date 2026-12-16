@@ -7,8 +7,13 @@ from .base import Provider
 from .direct import DirectProvider
 from .dropbox import DropboxProvider
 from .gdrive import GoogleDriveProvider
+from .github_release import GitHubReleaseProvider
+from .gofile import GofileProvider
 from .mailru import MailRuProvider
+from .mediafire import MediaFireProvider
 from .mega import MegaProvider
+from .pixeldrain import PixeldrainProvider
+from .wetransfer import WeTransferProvider
 from .yandex import YandexDiskProvider
 
 PROVIDERS: list[Provider] = [
@@ -17,6 +22,11 @@ PROVIDERS: list[Provider] = [
     GoogleDriveProvider(),
     DropboxProvider(),
     MegaProvider(),
+    WeTransferProvider(),
+    MediaFireProvider(),
+    PixeldrainProvider(),
+    GofileProvider(),
+    GitHubReleaseProvider(),
     DirectProvider(),
 ]
 

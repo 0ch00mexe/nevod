@@ -106,11 +106,11 @@ class YandexDiskProvider(Provider):
     ) -> RemoteFile:
         path = item.get("path")
 
-        def get_url() -> str:
+        def get_url(s: requests.Session) -> str:
             params = {"public_key": key}
             if path and path != "/":
                 params["path"] = path
-            data = self._get(session, API + "/download", allow_private=allow_private, allowed_hosts=allowed_hosts, **params)
+            data = self._get(s, API + "/download", allow_private=allow_private, allowed_hosts=allowed_hosts, **params)
             href = data.get("href")
             if not href:
                 raise LinkError("Яндекс Диск не выдал ссылку для скачивания")

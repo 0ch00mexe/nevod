@@ -108,7 +108,7 @@ QLabel[role="meta"] {{
 }}
 
 /* Поля ввода */
-QLineEdit, QPlainTextEdit, QSpinBox {{
+QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
     background-color: {p['bg_surface']};
     color: {p['text_primary']};
     border: 1px solid {p['border_default']};
@@ -119,20 +119,48 @@ QLineEdit, QPlainTextEdit, QSpinBox {{
     selection-background-color: {p['accent_bg']};
     selection-color: {p['accent_fg']};
 }}
-QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border: 1px solid {p['border_strong']};
 }}
-QSpinBox {{
+QSpinBox, QDoubleSpinBox {{
     padding: 5px 8px;
-    min-width: 64px;
+    min-width: 72px;
 }}
-QSpinBox::up-button, QSpinBox::down-button {{
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
     background-color: {p['bg_subtle']};
     border-left: 1px solid {p['border_subtle']};
     width: 18px;
 }}
-QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
     background-color: {p['bg_elevated']};
+}}
+
+/* Монохромный чекбокс */
+QCheckBox {{
+    font-family: {MONO_STACK};
+    font-size: 11px;
+    color: {p['text_secondary']};
+    letter-spacing: 0.06em;
+    spacing: 8px;
+}}
+QCheckBox:hover {{
+    color: {p['text_primary']};
+}}
+QCheckBox::indicator {{
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid {p['border_default']};
+    background-color: {p['bg_surface']};
+}}
+QCheckBox::indicator:hover {{
+    border-color: {p['border_strong']};
+}}
+QCheckBox::indicator:checked {{
+    border: 1px solid {p['accent_bg']};
+    background-color: {p['accent_bg']};
 }}
 
 /* Кнопки: Primary (инверсия) и Secondary */

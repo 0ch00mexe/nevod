@@ -15,6 +15,7 @@ from ..core import (
     Status,
     config_dir,
     default_downloads_dir,
+    disk_free_bytes,
     extract_links,
     human_size,
     open_path,
@@ -24,7 +25,9 @@ from .icon import make_app_icon
 from .qt_compat import (
     QAction,
     QApplication,
+    QCheckBox,
     QColor,
+    QDoubleSpinBox,
     QDragEnterEvent,
     QDropEvent,
     QFileDialog,
@@ -97,8 +100,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} // v{__version__}")
         self.setWindowIcon(make_app_icon())
-        self.resize(1020, 740)
-        self.setMinimumSize(820, 580)
+        self.resize(1060, 760)
+        self.setMinimumSize(860, 600)
         self.setAcceptDrops(True)
 
         self._signals = _Signals()
@@ -109,6 +112,7 @@ class MainWindow(QMainWindow):
         self._engine: Engine | None = None
         self._worker_thread: threading.Thread | None = None
         self._running = False
+        self._mode = "idle"  # "idle" | "inspect" | "download"
 
         settings = _load_settings()
         self._theme = settings.get("theme", "dark")
@@ -161,14 +165,14 @@ class MainWindow(QMainWindow):
         meta_lbl.setTextFormat(Qt.TextFormat.PlainText)
         top_lay.addWidget(meta_lbl)
 
-        self.btn_theme = QPushButton("DARK")
+        self.btn_theme = QPushButton("LIGHT")
         self.btn_theme.setObjectName("ThemeBtn")
         self.btn_theme.setToolTip("Переключить тему (матовая тёмная / матовая светлая)")
         self.btn_theme.clicked.connect(self._toggle_theme)
         top_lay.addWidget(self.btn_theme)
         outer_lay.addWidget(top_bar)
 
-        # Основная рабочая область с воздухом
+        # Основная рабочая область
         body = QWidget()
         root = QVBoxLayout(body)
         root.setContentsMargins(20, 14, 20, 14)
@@ -208,18 +212,50 @@ class MainWindow(QMainWindow):
             "Подпапка внутри загрузок. Если пусто — папки из ссылок сохраняются как есть."
         )
         proj_row.addWidget(self.project_edit, 1)
+        root.addLayout(proj_row)
+
+        # Строка параметров: потоки, лимит скорости, автоманифест
+        opts_row = QHBoxLayout()
+        opts_row.setSpacing(14)
+        lbl_opts = QLabel("ПАРАМЕТРЫ")
+        lbl_opts.setProperty("role", "field-label")
+        lbl_opts.setFixedWidth(126)
+        opts_row.addWidget(lbl_opts)
 
         lbl_thr = QLabel("ПОТОКОВ")
         lbl_thr.setProperty("role", "field-label")
-        proj_row.addWidget(lbl_thr)
+        opts_row.addWidget(lbl_thr)
 
         self.threads_spin = QSpinBox()
         self.threads_spin.setRange(1, 8)
         self.threads_spin.setButtonSymbols(QSpinBox.ButtonSymbols.PlusMinus)
         self.threads_spin.setValue(int(settings.get("file_workers", 3)))
-        self.threads_spin.setToolTip("Одновременных потоков скачивания файлов на одну ссылку")
-        proj_row.addWidget(self.threads_spin)
-        root.addLayout(proj_row)
+        self.threads_spin.setToolTip("Общее число одновременно скачиваемых файлов по всей очереди")
+        opts_row.addWidget(self.threads_spin)
+
+        lbl_lim = QLabel("ЛИМИТ (МБ/С)")
+        lbl_lim.setProperty("role", "field-label")
+        opts_row.addWidget(lbl_lim)
+
+        self.limit_spin = QDoubleSpinBox()
+        self.limit_spin.setRange(0.0, 500.0)
+        self.limit_spin.setSingleStep(1.0)
+        self.limit_spin.setDecimals(1)
+        self.limit_spin.setSpecialValueText("∞")
+        self.limit_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.PlusMinus)
+        self.limit_spin.setValue(float(settings.get("speed_limit_mbps", 0.0)))
+        self.limit_spin.setToolTip("Ограничение общей скорости скачивания в МБ/с (0 = без лимита)")
+        opts_row.addWidget(self.limit_spin)
+
+        self.manifest_chk = QCheckBox("МАНИФЕСТ + SHA-256")
+        self.manifest_chk.setChecked(bool(settings.get("write_manifest", False)))
+        self.manifest_chk.setToolTip(
+            "После завершения создавать MANIFEST.txt и SHA256SUMS.txt в папке проекта"
+        )
+        opts_row.addWidget(self.manifest_chk)
+
+        opts_row.addStretch(1)
+        root.addLayout(opts_row)
 
         # Сплиттер: 02 // ССЫЛКИ и 03 // ОЧЕРЕДЬ
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -233,7 +269,9 @@ class MainWindow(QMainWindow):
 
         tools_row = QHBoxLayout()
         tools_row.setSpacing(8)
-        prov_lbl = QLabel("MAIL.RU  ·  YANDEX  ·  GOOGLE DRIVE  ·  DROPBOX  ·  MEGA  ·  DIRECT")
+        prov_lbl = QLabel(
+            "MAIL.RU · YANDEX · GDRIVE · DROPBOX · MEGA · WETRANSFER · MEDIAFIRE · PIXELDRAIN · GOFILE · GITHUB"
+        )
         prov_lbl.setProperty("role", "meta")
         prov_lbl.setTextFormat(Qt.TextFormat.PlainText)
         tools_row.addWidget(prov_lbl, 1)
@@ -275,6 +313,11 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self._start_download)
         act_row.addWidget(self.btn_start)
 
+        self.btn_check = QPushButton("ПРОВЕРИТЬ")
+        self.btn_check.setToolTip("Разведка без скачивания: проверить ссылки, общий вес и место на диске")
+        self.btn_check.clicked.connect(self._start_inspect)
+        act_row.addWidget(self.btn_check)
+
         self.btn_stop = QPushButton("ОСТАНОВИТЬ")
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._stop_download)
@@ -300,7 +343,7 @@ class MainWindow(QMainWindow):
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["СЕРВИС", "ПРОЕКТ / ССЫЛКА", "СТАТУС", "ПРОГРЕСС", "ДЕТАЛИ"]
+            ["СЕРВИС", "ПРОЕКТ / ССЫЛКА", "СТАТУС", "ПРОГРЕСС / ВЕС", "ДЕТАЛИ"]
         )
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -346,7 +389,7 @@ class MainWindow(QMainWindow):
         outer_lay.addWidget(footer)
 
     # ------------------------------------------------------------------ #
-    # Переключение темы (Dark / Light)
+    # Тема и настройки
     # ------------------------------------------------------------------ #
     def _apply_theme(self, theme_name: str) -> None:
         self._theme = theme_name
@@ -366,6 +409,8 @@ class MainWindow(QMainWindow):
             {
                 "base_dir": base_str,
                 "file_workers": self.threads_spin.value(),
+                "speed_limit_mbps": round(self.limit_spin.value(), 1),
+                "write_manifest": self.manifest_chk.isChecked(),
                 "theme": self._theme,
             }
         )
@@ -392,7 +437,7 @@ class MainWindow(QMainWindow):
             self._append_links(added)
 
     # ------------------------------------------------------------------ #
-    # Вспомогательные диалоги (строго PlainText — без HTML-инъекций)
+    # Диалоги и действия пользователя
     # ------------------------------------------------------------------ #
     def _show_notice(self, title: str, text: str, *, warning: bool = False) -> None:
         box = QMessageBox(self)
@@ -402,21 +447,20 @@ class MainWindow(QMainWindow):
         box.setText(text)
         box.exec()
 
-    # ------------------------------------------------------------------ #
-    # Действия пользователя
-    # ------------------------------------------------------------------ #
     def _choose_dir(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Выберите папку для загрузок", self.dest_edit.text())
         if d:
             self.dest_edit.setText(d)
 
-    def _target_dir(self) -> Path:
+    def _target_dir(self) -> tuple[Path, bool]:
         base = Path(self.dest_edit.text().strip() or str(default_downloads_dir())).expanduser()
         proj = self.project_edit.text().strip()
-        return base / safe_name(proj) if proj else base
+        if proj:
+            return base / safe_name(proj), True
+        return base, False
 
     def _open_target_dir(self) -> None:
-        d = self._target_dir()
+        d, _ = self._target_dir()
         d.mkdir(parents=True, exist_ok=True)
         try:
             open_path(d)
@@ -473,8 +517,19 @@ class MainWindow(QMainWindow):
         self.lbl_count.setText(f"ССЫЛОК: {len(links)}")
 
     # ------------------------------------------------------------------ #
-    # Запуск / остановка / повтор
+    # Разведка / Скачивание / Остановка / Повтор
     # ------------------------------------------------------------------ #
+    def _start_inspect(self) -> None:
+        if self._running:
+            return
+        links = extract_links(self.links_edit.toPlainText())
+        if not links:
+            self._show_notice(APP_NAME, "Добавьте хотя бы одну ссылку для проверки.")
+            return
+        self._jobs = [Job(url=u) for u in links]
+        self._populate_table()
+        self._launch_engine(self._jobs, mode="inspect")
+
     def _start_download(self) -> None:
         if self._running:
             return
@@ -483,25 +538,37 @@ class MainWindow(QMainWindow):
             self._show_notice(APP_NAME, "Добавьте хотя бы одну ссылку для скачивания.")
             return
 
-        self._jobs = [Job(url=u) for u in links]
-        self._populate_table()
-        self._run_jobs(self._jobs)
+        # Если сразу перед этим делали «Разведку» для того же списка — переиспользуем кэш!
+        reuse_inspected = (
+            self._mode == "inspect"
+            and [j.url for j in self._jobs] == links
+            and any(j.status == Status.READY for j in self._jobs)
+        )
+        if not reuse_inspected:
+            self._jobs = [Job(url=u) for u in links]
+            self._populate_table()
+
+        self._launch_engine(self._jobs, mode="download")
 
     def _retry_failed(self) -> None:
         if self._running:
             return
-        failed = [j for j in self._jobs if not j.ok]
+        failed = [j for j in self._jobs if not j.ok and j.status != Status.READY]
         if not failed:
             return
-        self._run_jobs(failed)
+        mode = "inspect" if self._mode == "inspect" else "download"
+        self._launch_engine(failed, mode=mode)
 
-    def _run_jobs(self, batch: list[Job]) -> None:
+    def _launch_engine(self, batch: list[Job], *, mode: str) -> None:
         self._persist_settings()
-        target = self._target_dir()
-        target.mkdir(parents=True, exist_ok=True)
+        target, is_proj = self._target_dir()
+        if mode == "download":
+            target.mkdir(parents=True, exist_ok=True)
 
         self._running = True
+        self._mode = mode
         self.btn_start.setEnabled(False)
+        self.btn_check.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.btn_retry.setEnabled(False)
         self.btn_report.setEnabled(False)
@@ -516,13 +583,18 @@ class MainWindow(QMainWindow):
         self._engine = Engine(
             base_dir=target,
             on_update=on_update,
-            link_workers=2,
             file_workers=self.threads_spin.value(),
+            speed_limit_mbps=self.limit_spin.value(),
+            write_manifest=self.manifest_chk.isChecked(),
+            is_project_root=is_proj,
         )
 
         def worker() -> None:
             assert self._engine is not None
-            self._engine.run(batch)
+            if mode == "inspect":
+                self._engine.inspect(batch)
+            else:
+                self._engine.run(batch)
             self._signals.batch_finished.emit()
 
         self._worker_thread = threading.Thread(target=worker, daemon=True)
@@ -533,19 +605,20 @@ class MainWindow(QMainWindow):
         if self._engine:
             self._engine.stop()
             self.btn_stop.setEnabled(False)
-            self.lbl_summary.setText("ОСТАНОВКА ТЕКУЩИХ ЗАГРУЗОК…")
+            self.lbl_summary.setText("ОСТАНОВКА ТЕКУЩИХ ОПЕРАЦИЙ…")
 
     def _on_batch_finished(self) -> None:
         self._running = False
         self.btn_start.setEnabled(True)
+        self.btn_check.setEnabled(True)
         self.btn_stop.setEnabled(False)
-        has_bad = any(not j.ok for j in self._jobs)
+        has_bad = any(j.status in (Status.FAILED, Status.PARTIAL, Status.CANCELLED) for j in self._jobs)
         self.btn_retry.setEnabled(has_bad)
         self.btn_report.setEnabled(has_bad)
         self._refresh_summary()
 
     # ------------------------------------------------------------------ #
-    # Таблица очереди (монохромные статусы + безопасные тултипы)
+    # Таблица очереди и сводка
     # ------------------------------------------------------------------ #
     def _populate_table(self) -> None:
         self.table.setRowCount(len(self._jobs))
@@ -564,6 +637,7 @@ class MainWindow(QMainWindow):
             return
         color_hex = {
             Status.DONE: p["text_primary"],
+            Status.READY: p["text_primary"],
             Status.DOWNLOADING: p["text_primary"],
             Status.RESOLVING: p["text_secondary"],
             Status.PARTIAL: p["text_secondary"],
@@ -577,10 +651,13 @@ class MainWindow(QMainWindow):
         if row < 0 or row >= len(self._jobs):
             return
         j = self._jobs[row]
-        # Показываем редактированный URL (без #key у MEGA), чтобы не светить ключи на скриншотах
         title = j.project if j.project else j.display_url
 
-        if j.total_files:
+        if j.status == Status.READY:
+            prog = f"{j.total_files} ф."
+            if j.total_bytes:
+                prog += f"  {human_size(j.total_bytes)}"
+        elif j.total_files:
             prog = f"{j.done_files}/{j.total_files}"
             if j.total_bytes:
                 prog += f"  {human_size(j.done_bytes)} / {human_size(j.total_bytes)}"
@@ -593,6 +670,8 @@ class MainWindow(QMainWindow):
             detail = j.error
         elif j.current:
             detail = j.current
+        elif j.status == Status.READY:
+            detail = f"готово к загрузке → {j.dest}" if j.dest else "готово к загрузке"
         elif j.status == Status.DONE:
             detail = f"пропущено (уже на диске): {j.skipped_files}" if j.skipped_files else str(j.dest or "")
         else:
@@ -621,6 +700,30 @@ class MainWindow(QMainWindow):
             self.progress_bar.setValue(0)
             self.lbl_summary.setText("ГОТОВ К РАБОТЕ")
             return
+
+        if self._mode == "inspect":
+            ready = sum(1 for j in self._jobs if j.status == Status.READY)
+            bad = sum(1 for j in self._jobs if j.status in (Status.FAILED, Status.CANCELLED))
+            checked = ready + bad
+            total_bytes = sum(j.total_bytes for j in self._jobs if j.status == Status.READY)
+            total_files = sum(j.total_files for j in self._jobs if j.status == Status.READY)
+            self.progress_bar.setValue(int(checked * 100 / total))
+
+            parts = [
+                f"РАЗВЕДКА: {ready}/{total} OK",
+                f"ОШИБОК: {bad}",
+                f"ФАЙЛОВ: {total_files}",
+                f"ВЕС: {human_size(total_bytes)}",
+            ]
+            target, _ = self._target_dir()
+            free = disk_free_bytes(target)
+            if free is not None:
+                parts.append(f"СВОБОДНО: {human_size(free)}")
+                if total_bytes > free:
+                    parts.append("[!] НЕ ХВАТАЕТ МЕСТА НА ДИСКЕ")
+            self.lbl_summary.setText("   |   ".join(parts))
+            return
+
         done = sum(1 for j in self._jobs if j.status == Status.DONE)
         bad = sum(1 for j in self._jobs if j.status in (Status.FAILED, Status.PARTIAL))
         finished = sum(1 for j in self._jobs if j.finished)
@@ -630,6 +733,10 @@ class MainWindow(QMainWindow):
         parts = [f"ГОТОВО: {done}/{total}", f"ОШИБОК: {bad}"]
         if total_bytes:
             parts.append(f"СКАЧАНО: {human_size(total_bytes)}")
+        if self.limit_spin.value() > 0:
+            parts.append(f"ЛИМИТ: {self.limit_spin.value():.1f} МБ/С")
+        if not self._running and self._engine and self._engine.manifest_paths:
+            parts.append(f"MANIFEST: {len(self._engine.manifest_paths)} Ф.")
         self.lbl_summary.setText("   |   ".join(parts))
 
     def _open_row_dir(self) -> None:
@@ -672,13 +779,15 @@ class MainWindow(QMainWindow):
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _export_errors(self) -> None:
-        bad = [j for j in self._jobs if not j.ok]
+        bad = [j for j in self._jobs if not j.ok and j.status != Status.READY]
         if not bad:
             return
+        target, _ = self._target_dir()
+        target.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Сохранить отчёт по нерабочим ссылкам",
-            str(self._target_dir() / "broken_links.txt"),
+            str(target / "broken_links.txt"),
             "Текстовые файлы (*.txt)",
         )
         if not path:

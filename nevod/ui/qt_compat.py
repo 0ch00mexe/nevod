@@ -9,6 +9,8 @@ try:
     from PySide6.QtGui import QAction, QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPixmap
     from PySide6.QtWidgets import (
         QApplication,
+        QCheckBox,
+        QDoubleSpinBox,
         QFileDialog,
         QFrame,
         QHBoxLayout,
@@ -50,6 +52,8 @@ except ImportError:
     )
     from PyQt6.QtWidgets import (  # type: ignore[no-redef]
         QApplication,
+        QCheckBox,
+        QDoubleSpinBox,
         QFileDialog,
         QFrame,
         QHBoxLayout,
@@ -90,6 +94,8 @@ __all__ = [
     "QIcon",
     "QPixmap",
     "QApplication",
+    "QCheckBox",
+    "QDoubleSpinBox",
     "QFileDialog",
     "QFrame",
     "QHBoxLayout",
