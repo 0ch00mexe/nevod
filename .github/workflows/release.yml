@@ -1,0 +1,254 @@
+name: Build & Release Nevod Desktop Binaries
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Тег релиза (например v1.0.0; пусто = только Artifacts)'
+        required: false
+        default: ''
+        type: string
+      include_macos:
+        description: 'Собрать также версию для macOS'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Run unit, crypto, security tests and GUI smoke test
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 desktop/nevod_launcher.py --version
+          python3 desktop/nevod_launcher.py --self-test
+          QT_QPA_PLATFORM=offscreen python3 -c "from nevod.ui.qt_compat import QApplication, QT_BINDING; from nevod.ui.window import MainWindow; app = QApplication([]); w = MainWindow(); w.show(); print('GUI OK:', QT_BINDING, w.windowTitle()); w.close()"
+
+  build-windows:
+    needs: [test]
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and PyInstaller (pinned)
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt "pyinstaller==6.13.0"
+
+      - name: Run unit tests on Windows
+        run: python -m unittest discover -s tests -v
+
+      - name: Build Nevod Windows Executable (PySide6 LGPLv3)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --windowed `
+            --paths . `
+            --collect-submodules nevod `
+            --hidden-import PySide6.QtSvg `
+            --exclude-module PyQt6 `
+            --exclude-module PySide6.QtWebEngineCore `
+            --exclude-module PySide6.QtWebEngineWidgets `
+            --exclude-module PySide6.Qt3DCore `
+            --exclude-module PySide6.QtMultimedia `
+            --exclude-module PySide6.QtQml `
+            --exclude-module PySide6.QtQuick `
+            --exclude-module PySide6.QtSql `
+            --icon ".github/assets/nevod.ico" `
+            --name "Nevod-Windows" `
+            desktop/nevod_launcher.py
+
+      - name: Smoke-test frozen Windows binary
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Nevod-Windows.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Frozen Windows self-test failed with exit code $($p.ExitCode)"
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nevod-Windows
+          path: dist/Nevod-Windows.exe
+
+  build-linux:
+    needs: [test]
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux Qt runtime libraries and PyInstaller (pinned)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
+          python3 -m pip install --disable-pip-version-check -r requirements.txt "pyinstaller==6.13.0"
+
+      - name: Build Nevod Linux Binary (PySide6 LGPLv3)
+        run: |
+          pyinstaller --noconfirm --onefile --windowed \
+            --paths . \
+            --collect-submodules nevod \
+            --hidden-import PySide6.QtSvg \
+            --exclude-module PyQt6 \
+            --exclude-module PySide6.QtWebEngineCore \
+            --exclude-module PySide6.QtWebEngineWidgets \
+            --exclude-module PySide6.Qt3DCore \
+            --exclude-module PySide6.QtMultimedia \
+            --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtQuick \
+            --exclude-module PySide6.QtSql \
+            --name "Nevod-Linux" \
+            desktop/nevod_launcher.py
+
+      - name: Smoke-test frozen Linux binary
+        run: |
+          chmod +x dist/Nevod-Linux
+          ./dist/Nevod-Linux --version
+          ./dist/Nevod-Linux --self-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nevod-Linux
+          path: dist/Nevod-Linux
+
+  build-macos:
+    needs: [test]
+    if: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.include_macos) }}
+    runs-on: macos-latest
+    continue-on-error: true
+    outputs:
+      built: ${{ steps.mark_built.outputs.built }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and PyInstaller (pinned)
+        run: |
+          python3 -m pip install --disable-pip-version-check -r requirements.txt "pyinstaller==6.13.0"
+
+      - name: Run unit tests on macOS
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build Nevod macOS App (PySide6 LGPLv3)
+        run: |
+          pyinstaller --noconfirm --onefile --windowed \
+            --paths . \
+            --collect-submodules nevod \
+            --hidden-import PySide6.QtSvg \
+            --exclude-module PyQt6 \
+            --exclude-module PySide6.QtWebEngineCore \
+            --exclude-module PySide6.QtWebEngineWidgets \
+            --exclude-module PySide6.Qt3DCore \
+            --exclude-module PySide6.QtMultimedia \
+            --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtQuick \
+            --exclude-module PySide6.QtSql \
+            --icon ".github/assets/nevod.icns" \
+            --name "Nevod-macOS" \
+            desktop/nevod_launcher.py
+          ./dist/Nevod-macOS.app/Contents/MacOS/Nevod-macOS --self-test
+          cd dist && zip -ry "Nevod-macOS.zip" "Nevod-macOS.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nevod-macOS
+          path: dist/Nevod-macOS.zip
+
+      - id: mark_built
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
+
+  publish-windows-linux:
+    needs: [build-windows, build-linux]
+    if: ${{ success() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nevod-Windows
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nevod-Linux
+          path: release-artifacts
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-artifacts
+          sha256sum Nevod-Windows.exe Nevod-Linux > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Windows and Linux to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Невод ${{ inputs.release_tag || github.ref_name }}
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            release-artifacts/Nevod-Windows.exe
+            release-artifacts/Nevod-Linux
+            release-artifacts/SHA256SUMS.txt
+
+  publish-macos:
+    needs: [publish-windows-linux, build-macos]
+    if: ${{ needs.build-macos.outputs.built == 'true' && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nevod-macOS
+          path: release-artifacts
+
+      - name: Generate SHA256SUMS-macOS.txt
+        run: |
+          cd release-artifacts
+          sha256sum Nevod-macOS.zip > SHA256SUMS-macOS.txt
+          cat SHA256SUMS-macOS.txt
+
+      - name: Attach macOS build to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Невод ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            release-artifacts/Nevod-macOS.zip
+            release-artifacts/SHA256SUMS-macOS.txt

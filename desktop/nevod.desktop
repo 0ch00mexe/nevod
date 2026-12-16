@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Невод
+GenericName=Пакетный загрузчик из облаков
+Comment=Локальная загрузка файлов и папок по публичным ссылкам (Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA)
+Exec=nevod
+Icon=nevod
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=nevod;невод;download;cloud;mailru;yandex;gdrive;dropbox;mega;загрузчик;облако;
+StartupNotify=true
