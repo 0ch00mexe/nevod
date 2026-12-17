@@ -137,6 +137,37 @@ QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
     background-color: {p['bg_elevated']};
 }}
 
+/* Монохромный комбобокс */
+QComboBox {{
+    background-color: {p['bg_surface']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border_default']};
+    border-radius: 4px;
+    padding: 5px 24px 5px 10px;
+    font-family: {MONO_STACK};
+    font-size: 11px;
+    min-width: 82px;
+}}
+QComboBox:hover, QComboBox:focus {{
+    border-color: {p['border_strong']};
+}}
+QComboBox::drop-down {{
+    border: none;
+    border-left: 1px solid {p['border_subtle']};
+    background-color: {p['bg_subtle']};
+    width: 20px;
+}}
+QComboBox QAbstractItemView {{
+    background-color: {p['bg_elevated']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border_default']};
+    selection-background-color: {p['accent_bg']};
+    selection-color: {p['accent_fg']};
+    font-family: {MONO_STACK};
+    font-size: 11px;
+    outline: none;
+}}
+
 /* Монохромный чекбокс */
 QCheckBox {{
     font-family: {MONO_STACK};

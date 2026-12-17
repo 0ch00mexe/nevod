@@ -7,7 +7,14 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .constants import APP_NAME, APP_SLUG, MAX_IMPORT_FILE_BYTES, __version__
+from .constants import (
+    APP_NAME,
+    APP_SLUG,
+    DEFAULT_MEDIA_QUALITY,
+    MAX_IMPORT_FILE_BYTES,
+    MEDIA_QUALITIES,
+    __version__,
+)
 from .core import (
     STATUS_LABELS_RU,
     Engine,
@@ -37,10 +44,15 @@ def _self_test() -> int:
         ("https://pixeldrain.com/u/AbCdEf12", "Pixeldrain"),
         ("https://gofile.io/d/AbCdEf", "Gofile"),
         ("https://github.com/0ch00mexe/nevod/releases/latest", "GitHub"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube"),
+        ("https://youtu.be/dQw4w9WgXcQ", "YouTube"),
+        ("https://rutube.ru/video/abcdef123456/", "Rutube"),
+        ("https://vkvideo.ru/video-12345_67890", "VK Видео"),
+        ("https://vimeo.com/123456789", "Vimeo"),
         ("https://example.com/archive.zip", "Прямая"),
     ]
     for url, expected in checks:
-        got = find_provider(url).title
+        got = find_provider(url).display_title(url)
         assert got == expected, f"provider mismatch for {url}: {got} != {expected}"
 
     for bad_url in (
@@ -119,6 +131,7 @@ def _run_cli(args: argparse.Namespace) -> int:
         on_update=on_update,
         file_workers=args.threads,
         speed_limit_mbps=args.limit_mbps,
+        media_quality=args.quality,
         write_manifest=args.manifest,
         is_project_root=is_project_root,
     )
@@ -157,8 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog=APP_SLUG,
         description=(
-            f"{APP_NAME} v{__version__} — локальный пакетный загрузчик "
-            "(Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA, WeTransfer, MediaFire, Pixeldrain, Gofile, GitHub)."
+            f"{APP_NAME} v{__version__} — локальный пакетный загрузчик облаков и видео "
+            "(Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA, WeTransfer, MediaFire, Pixeldrain, Gofile, GitHub, YouTube/VK/Rutube)."
         ),
     )
     parser.add_argument("urls", nargs="*", help="Ссылки для скачивания (автоматически включает CLI-режим)")
@@ -167,6 +180,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-p", "--project", help="Подпапка проекта внутри папки загрузок")
     parser.add_argument("-j", "--threads", type=int, default=3, help="Общий пул потоков скачивания файлов (1–8)")
     parser.add_argument("--limit-mbps", type=float, default=0.0, help="Лимит скорости в МБ/с (0 = без лимита)")
+    parser.add_argument(
+        "--quality",
+        choices=MEDIA_QUALITIES,
+        default=DEFAULT_MEDIA_QUALITY,
+        help="Качество для видеосервисов (best, 1080p, 720p, audio)",
+    )
     parser.add_argument("--check", "--dry-run", dest="check", action="store_true", help="Режим «Разведка» без скачивания")
     parser.add_argument("--manifest", action="store_true", help="Создать MANIFEST.txt и SHA256SUMS.txt")
     parser.add_argument("--cli", action="store_true", help="Запуск в консольном режиме без окна")

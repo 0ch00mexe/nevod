@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 APP_NAME = "Nevod"
 APP_SLUG = "nevod"
 APP_TITLE_RU = "Невод"
@@ -79,3 +79,7 @@ GITHUB_ALLOWED_HOSTS = (
     "api.github.com",
     "githubusercontent.com",
 )
+
+# Пресеты качества для видео/аудио провайдера (yt-dlp)
+MEDIA_QUALITIES = ("best", "1080p", "720p", "audio")
+DEFAULT_MEDIA_QUALITY = "best"

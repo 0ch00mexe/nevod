@@ -44,6 +44,7 @@
 | **Pixeldrain** | `pixeldrain.com/u/...`, `/l/...` | Одиночные файлы и альбомы/списки через официальное API |
 | **Gofile** | `gofile.io/d/...` | Автоматическая гостевая сессия и вложенные папки |
 | **GitHub Releases** | `github.com/<owner>/<repo>/releases...` | Скачивание всех файлов релиза в папку `<repo>-<tag>` |
+| **YouTube / VK / Rutube / Vimeo / Twitch / TikTok / SoundCloud** | Видео, Shorts, плейлисты и треки | Выбор качества (`BEST`, `1080p`, `720p`, `AUDIO`), плейлист в папку с нумерацией `01 - ...` |
 | **Прямые ссылки** | Любые `http://` и `https://` файлы | Определение имени из `Content-Disposition`, докачка |
 
 ---
@@ -106,8 +107,11 @@ nevod
 # Проверка ссылок, веса и места на диске без скачивания
 nevod --check -f links.txt
 
-# Скачивание в проект с лимитом 15 МБ/с и генерацией MANIFEST.txt + SHA256SUMS.txt
-nevod -f links.txt -o ~/Downloads -p "Проект_Альфа" -j 4 --limit-mbps 15 --manifest
+# Скачивание в проект с лимитом 15 МБ/с, качеством 1080p и MANIFEST.txt + SHA256SUMS.txt
+nevod -f links.txt -o ~/Downloads -p "Проект_Альфа" -j 4 --limit-mbps 15 --quality 1080p --manifest
+
+# Вытянуть плейлист YouTube только аудио (MP3/M4A)
+nevod "https://www.youtube.com/playlist?list=..." --quality audio
 
 nevod --self-test
 nevod --version

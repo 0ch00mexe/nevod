@@ -7,7 +7,14 @@ import sys
 import threading
 from pathlib import Path
 
-from ..constants import APP_NAME, APP_SLUG, MAX_IMPORT_FILE_BYTES, __version__
+from ..constants import (
+    APP_NAME,
+    APP_SLUG,
+    DEFAULT_MEDIA_QUALITY,
+    MAX_IMPORT_FILE_BYTES,
+    MEDIA_QUALITIES,
+    __version__,
+)
 from ..core import (
     STATUS_LABELS_RU,
     Engine,
@@ -27,6 +34,7 @@ from .qt_compat import (
     QApplication,
     QCheckBox,
     QColor,
+    QComboBox,
     QDoubleSpinBox,
     QDragEnterEvent,
     QDropEvent,
@@ -247,6 +255,25 @@ class MainWindow(QMainWindow):
         self.limit_spin.setToolTip("Ограничение общей скорости скачивания в МБ/с (0 = без лимита)")
         opts_row.addWidget(self.limit_spin)
 
+        lbl_q = QLabel("ВИДЕО")
+        lbl_q.setProperty("role", "field-label")
+        opts_row.addWidget(lbl_q)
+
+        self.quality_combo = QComboBox()
+        for q_val, q_lbl in (
+            ("best", "BEST"),
+            ("1080p", "1080p"),
+            ("720p", "720p"),
+            ("audio", "AUDIO"),
+        ):
+            self.quality_combo.addItem(q_lbl, q_val)
+        saved_q = str(settings.get("media_quality", DEFAULT_MEDIA_QUALITY))
+        idx = self.quality_combo.findData(saved_q if saved_q in MEDIA_QUALITIES else DEFAULT_MEDIA_QUALITY)
+        if idx >= 0:
+            self.quality_combo.setCurrentIndex(idx)
+        self.quality_combo.setToolTip("Качество для видеохостингов (YouTube, VK, Rutube, Vimeo и др.)")
+        opts_row.addWidget(self.quality_combo)
+
         self.manifest_chk = QCheckBox("МАНИФЕСТ + SHA-256")
         self.manifest_chk.setChecked(bool(settings.get("write_manifest", False)))
         self.manifest_chk.setToolTip(
@@ -270,7 +297,7 @@ class MainWindow(QMainWindow):
         tools_row = QHBoxLayout()
         tools_row.setSpacing(8)
         prov_lbl = QLabel(
-            "MAIL.RU · YANDEX · GDRIVE · DROPBOX · MEGA · WETRANSFER · MEDIAFIRE · PIXELDRAIN · GOFILE · GITHUB"
+            "MAIL.RU · YANDEX · GDRIVE · DROPBOX · MEGA · YOUTUBE · VK · RUTUBE · +6"
         )
         prov_lbl.setProperty("role", "meta")
         prov_lbl.setTextFormat(Qt.TextFormat.PlainText)
@@ -410,6 +437,7 @@ class MainWindow(QMainWindow):
                 "base_dir": base_str,
                 "file_workers": self.threads_spin.value(),
                 "speed_limit_mbps": round(self.limit_spin.value(), 1),
+                "media_quality": str(self.quality_combo.currentData() or DEFAULT_MEDIA_QUALITY),
                 "write_manifest": self.manifest_chk.isChecked(),
                 "theme": self._theme,
             }
@@ -585,6 +613,7 @@ class MainWindow(QMainWindow):
             on_update=on_update,
             file_workers=self.threads_spin.value(),
             speed_limit_mbps=self.limit_spin.value(),
+            media_quality=str(self.quality_combo.currentData() or DEFAULT_MEDIA_QUALITY),
             write_manifest=self.manifest_chk.isChecked(),
             is_project_root=is_proj,
         )

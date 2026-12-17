@@ -4,16 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nevod"
-version = "1.1.1"
-description = "Локальный пакетный загрузчик файлов и папок по публичным ссылкам (Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA, WeTransfer, MediaFire, Pixeldrain, Gofile, GitHub)."
+version = "1.2.0"
+description = "Локальный пакетный загрузчик облаков и видео по публичным ссылкам (Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA, YouTube, VK, Rutube и др.)."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "0ch00mexe" }]
-keywords = ["downloader", "cloud", "mailru", "yandex-disk", "google-drive", "dropbox", "mega", "cross-platform"]
+keywords = ["downloader", "cloud", "mailru", "yandex-disk", "google-drive", "dropbox", "mega", "youtube", "yt-dlp", "cross-platform"]
 dependencies = [
     "requests>=2.31.0",
     "cryptography>=42.0.0",
+    "yt-dlp>=2025.1.1",
     "PySide6>=6.6.0",
 ]
 

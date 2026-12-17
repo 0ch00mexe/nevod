@@ -25,9 +25,11 @@ from .constants import (
     APP_NAME,
     APP_SLUG,
     CHUNK_SIZE,
+    DEFAULT_MEDIA_QUALITY,
     HTTP_TIMEOUT,
     MAX_FILES_PER_JOB,
     MAX_RETRIES,
+    MEDIA_QUALITIES,
     USER_AGENT,
     __version__,
 )
@@ -127,6 +129,10 @@ class RemoteFile:
     headers: dict[str, str] | None = None
     processor_factory: Callable[[], StreamProcessor] | None = None
     on_error: Callable[[], None] | None = None
+    custom_download: Callable[
+        [Path, "Job", threading.Event, RateLimiter | None, bool],
+        tuple[str, list["DownloadedRecord"]],
+    ] | None = None
 
     def resolve_url(self, session: requests.Session) -> str:
         if self.get_url is not None:
@@ -506,7 +512,30 @@ def download_file(
     compute_hash: bool = False,
 ) -> tuple[str, list[DownloadedRecord]]:
     """Скачивает один файл. Возвращает ('ok' | 'skip', records)."""
-    last_err: Exception | None = None
+    if rf.custom_download is not None:
+        last_err: Exception | None = None
+        for attempt in range(1, MAX_RETRIES + 1):
+            if cancel.is_set():
+                raise Cancelled
+            try:
+                return rf.custom_download(project_dir, job, cancel, rate_limiter, compute_hash)
+            except Cancelled:
+                raise
+            except SecurityError as exc:
+                raise LinkError(_friendly(exc)) from exc
+            except TransientLinkError as exc:
+                last_err = exc
+                if attempt < MAX_RETRIES:
+                    cancel.wait(min(2**attempt, 8))
+            except LinkError:
+                raise
+            except OSError as exc:
+                last_err = exc
+                if attempt < MAX_RETRIES:
+                    cancel.wait(min(2**attempt, 8))
+        raise LinkError(_friendly(last_err))
+
+    last_err = None
     for attempt in range(1, MAX_RETRIES + 1):
         if cancel.is_set():
             raise Cancelled
@@ -700,6 +729,7 @@ class Engine:
         *,
         link_workers: int | None = None,
         speed_limit_mbps: float = 0.0,
+        media_quality: str = DEFAULT_MEDIA_QUALITY,
         write_manifest: bool = False,
         is_project_root: bool = False,
         allow_private: bool = False,
@@ -714,6 +744,7 @@ class Engine:
         # Для разведки/разбора ссылок — параллельно до 4 потоков
         self.resolve_workers = max(1, min(link_workers if link_workers is not None else self.file_workers, 4))
         self.rate_limiter = RateLimiter(speed_limit_mbps * 1024 * 1024 if speed_limit_mbps > 0 else 0.0)
+        self.media_quality = media_quality if media_quality in MEDIA_QUALITIES else DEFAULT_MEDIA_QUALITY
         self.write_manifest = write_manifest
         self.is_project_root = is_project_root
         self.allow_private = allow_private
@@ -846,13 +877,19 @@ class Engine:
             return
         job.reset()
         provider = self._find(job.url)
-        job.provider = provider.title
+        job.provider = provider.display_title(job.url)
         job.status = Status.RESOLVING
         self.on_update(job)
 
         session = new_session()
         try:
-            resolved = provider.resolve(job.url, session, allow_private=self.allow_private)
+            # Передаём media_quality только тем провайдерам, которые его принимают (или через базовый интерфейс)
+            try:
+                resolved = provider.resolve(
+                    job.url, session, allow_private=self.allow_private, media_quality=self.media_quality
+                )
+            except TypeError:
+                resolved = provider.resolve(job.url, session, allow_private=self.allow_private)
             if not resolved.files:
                 raise LinkError("по ссылке пусто — нет ни одного файла")
             if len(resolved.files) > MAX_FILES_PER_JOB:

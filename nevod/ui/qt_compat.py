@@ -10,6 +10,7 @@ try:
     from PySide6.QtWidgets import (
         QApplication,
         QCheckBox,
+        QComboBox,
         QDoubleSpinBox,
         QFileDialog,
         QFrame,
@@ -53,6 +54,7 @@ except ImportError:
     from PyQt6.QtWidgets import (  # type: ignore[no-redef]
         QApplication,
         QCheckBox,
+        QComboBox,
         QDoubleSpinBox,
         QFileDialog,
         QFrame,
@@ -95,6 +97,7 @@ __all__ = [
     "QPixmap",
     "QApplication",
     "QCheckBox",
+    "QComboBox",
     "QDoubleSpinBox",
     "QFileDialog",
     "QFrame",

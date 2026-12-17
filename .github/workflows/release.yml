@@ -72,6 +72,7 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed `
             --paths . `
             --collect-submodules nevod `
+            --collect-submodules yt_dlp `
             --hidden-import PySide6.QtSvg `
             --exclude-module PyQt6 `
             --exclude-module PySide6.QtWebEngineCore `
@@ -121,6 +122,7 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed \
             --paths . \
             --collect-submodules nevod \
+            --collect-submodules yt_dlp \
             --hidden-import PySide6.QtSvg \
             --exclude-module PyQt6 \
             --exclude-module PySide6.QtWebEngineCore \
@@ -170,6 +172,7 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed \
             --paths . \
             --collect-submodules nevod \
+            --collect-submodules yt_dlp \
             --hidden-import PySide6.QtSvg \
             --exclude-module PyQt6 \
             --exclude-module PySide6.QtWebEngineCore \

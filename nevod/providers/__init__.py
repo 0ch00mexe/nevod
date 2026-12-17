@@ -10,6 +10,7 @@ from .gdrive import GoogleDriveProvider
 from .github_release import GitHubReleaseProvider
 from .gofile import GofileProvider
 from .mailru import MailRuProvider
+from .media import MediaProvider
 from .mediafire import MediaFireProvider
 from .mega import MegaProvider
 from .pixeldrain import PixeldrainProvider
@@ -27,6 +28,7 @@ PROVIDERS: list[Provider] = [
     PixeldrainProvider(),
     GofileProvider(),
     GitHubReleaseProvider(),
+    MediaProvider(),
     DirectProvider(),
 ]
 
