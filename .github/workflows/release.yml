@@ -95,7 +95,7 @@ jobs:
             exit 1
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Nevod-Windows
           path: dist/Nevod-Windows.exe
@@ -141,7 +141,7 @@ jobs:
           ./dist/Nevod-Linux --version
           ./dist/Nevod-Linux --self-test
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Nevod-Linux
           path: dist/Nevod-Linux
@@ -188,7 +188,7 @@ jobs:
           ./dist/Nevod-macOS.app/Contents/MacOS/Nevod-macOS --self-test
           cd dist && zip -ry "Nevod-macOS.zip" "Nevod-macOS.app"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Nevod-macOS
           path: dist/Nevod-macOS.zip
