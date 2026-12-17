@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 APP_NAME = "Nevod"
 APP_SLUG = "nevod"
 APP_TITLE_RU = "Невод"

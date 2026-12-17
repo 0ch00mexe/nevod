@@ -71,48 +71,64 @@ class StreamProcessor(Protocol):
 
 
 class RateLimiter:
-    """Потокобезопасный token-bucket ограничитель общей скорости загрузки (байт/с)."""
+    """Потокобезопасный token-bucket ограничитель общей скорости с изменением на лету."""
 
     def __init__(self, bytes_per_sec: float = 0.0) -> None:
-        self._rate = max(0.0, float(bytes_per_sec))
-        self._capacity = max(float(CHUNK_SIZE), self._rate) if self._rate > 0 else 0.0
-        self._tokens = self._capacity
-        self._last = time.monotonic()
         self._lock = threading.Lock()
+        self._rate = 0.0
+        self._capacity = 0.0
+        self._tokens = 0.0
+        self._last = time.monotonic()
+        self.set_rate(bytes_per_sec)
+
+    def set_rate(self, bytes_per_sec: float) -> None:
+        rate = max(0.0, float(bytes_per_sec))
+        with self._lock:
+            self._rate = rate
+            self._capacity = max(float(128 * 1024), rate) if rate > 0 else 0.0
+            self._tokens = min(self._tokens, self._capacity)
+            self._last = time.monotonic()
 
     @property
     def bytes_per_sec(self) -> float:
-        return self._rate
+        with self._lock:
+            return self._rate
 
     @property
     def enabled(self) -> bool:
-        return self._rate > 0.0
+        with self._lock:
+            return self._rate > 0.0
 
     def chunk_size(self) -> int:
-        if not self.enabled:
-            return CHUNK_SIZE
-        # При низком лимите читаем меньшими кусками для плавного ограничения
-        return max(16 * 1024, min(CHUNK_SIZE, int(self._rate / 4)))
+        # 128 КБ: быстро на гигабитных каналах и плавно при включении лимита на лету
+        with self._lock:
+            rate = self._rate
+        if rate <= 0:
+            return 128 * 1024
+        return max(16 * 1024, min(128 * 1024, int(rate / 4)))
 
     def acquire(self, n_bytes: int, cancel: threading.Event) -> None:
-        if not self.enabled or n_bytes <= 0:
+        if n_bytes <= 0:
             return
         remaining = float(n_bytes)
         while remaining > 0:
             if cancel.is_set():
                 raise Cancelled
             with self._lock:
+                rate = self._rate
+                if rate <= 0.0:
+                    return
                 now = time.monotonic()
                 elapsed = max(0.0, now - self._last)
                 self._last = now
-                self._tokens = min(self._capacity, self._tokens + elapsed * self._rate)
+                self._tokens = min(self._capacity, self._tokens + elapsed * rate)
                 if self._tokens >= remaining:
                     self._tokens -= remaining
                     return
                 if self._tokens > 0:
                     remaining -= self._tokens
                     self._tokens = 0.0
-                wait_for = min(0.05, remaining / self._rate)
+                wait_for = min(0.05, remaining / rate)
             cancel.wait(wait_for)
 
 
@@ -763,6 +779,10 @@ class Engine:
     def stop(self) -> None:
         self.cancel.set()
 
+    def set_speed_limit(self, mbps: float) -> None:
+        """Меняет общий лимит скорости (МБ/с) на лету прямо во время активной загрузки."""
+        self.rate_limiter.set_rate(mbps * 1024 * 1024 if mbps > 0 else 0.0)
+
     # -- Режим «Разведка» (проверка без скачивания) --
     def inspect(self, jobs: list[Job]) -> None:
         self.cancel.clear()
@@ -849,7 +869,7 @@ class Engine:
                     job,
                     self.cancel,
                     allow_private=self.allow_private,
-                    rate_limiter=self.rate_limiter if self.rate_limiter.enabled else None,
+                    rate_limiter=self.rate_limiter,
                     compute_hash=self.write_manifest and junk_reason is None,
                 )
                 with job._lock:

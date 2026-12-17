@@ -281,7 +281,10 @@ class MainWindow(QMainWindow):
         self.limit_spin.setSpecialValueText("∞")
         self.limit_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.PlusMinus)
         self.limit_spin.setValue(float(settings.get("speed_limit_mbps", 0.0)))
-        self.limit_spin.setToolTip("Общий лимит скорости на все потоки суммарно в МБ/с (∞ = без лимита)")
+        self.limit_spin.setToolTip(
+            "Общий лимит скорости на все потоки суммарно в МБ/с (∞ = без лимита). Меняется на лету!"
+        )
+        self.limit_spin.valueChanged.connect(self._on_speed_limit_changed)
         opts_row.addWidget(self.limit_spin)
 
         self._lbl_quality = QLabel("ВИДЕО")
@@ -632,6 +635,11 @@ class MainWindow(QMainWindow):
         next_theme = "light" if self._theme == "dark" else "dark"
         self._apply_theme(next_theme)
         self._persist_settings()
+
+    def _on_speed_limit_changed(self, value: float) -> None:
+        if self._engine is not None:
+            self._engine.set_speed_limit(value)
+        self._refresh_summary()
 
     def _persist_settings(self) -> None:
         base_str = self.dest_edit.text().strip() or str(default_downloads_dir())

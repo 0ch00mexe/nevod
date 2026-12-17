@@ -40,6 +40,24 @@ class RateLimiterTest(unittest.TestCase):
         with self.assertRaises(Cancelled):
             rl.acquire(500_000, cancel)
 
+    def test_live_rate_change_on_the_fly(self) -> None:
+        cancel = threading.Event()
+        rl = RateLimiter(0.0)
+        # Изначально без лимита — проходит мгновенно
+        t0 = time.monotonic()
+        rl.acquire(10_000_000, cancel)
+        self.assertLess(time.monotonic() - t0, 0.05)
+
+        # Включаем лимит на лету (50 КБ/с) и снимаем его из другого потока через 0.1 с
+        rl.set_rate(50_000)
+        rl.acquire(int(rl._capacity), cancel)
+        threading.Timer(0.10, lambda: rl.set_rate(0.0)).start()
+        t1 = time.monotonic()
+        rl.acquire(500_000, cancel)  # без снятия лимита ждал бы 10 секунд!
+        dt = time.monotonic() - t1
+        self.assertGreaterEqual(dt, 0.08)
+        self.assertLess(dt, 0.45)
+
 
 class NewProvidersMatchingTest(unittest.TestCase):
     def test_matches_new_hostings(self) -> None:

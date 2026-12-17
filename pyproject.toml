@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nevod"
-version = "1.4.1"
+version = "1.4.2"
 description = "Локальный пакетный загрузчик облаков и видео по публичным ссылкам (Mail.ru, Яндекс Диск, Google Диск, Dropbox, MEGA, YouTube, VK, Rutube и др.)."
 readme = "README.md"
 license = { file = "LICENSE" }
