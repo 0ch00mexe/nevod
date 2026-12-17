@@ -1,10 +1,11 @@
-"""Главное окно Nevod в строгом стиле 0ch00mexe (матовый монохром, Dark/Light)."""
+"""Главное окно Nevod в строгом стиле 0ch00mexe (матовый монохром, Dark/Light, системный трей, сессия)."""
 
 from __future__ import annotations
 
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 
 from ..constants import (
@@ -28,6 +29,7 @@ from ..core import (
     open_path,
 )
 from ..security import SecurityError, safe_name, secure_write_text
+from ..session import SessionStore
 from .icon import make_app_icon
 from .qt_compat import (
     QAction,
@@ -42,6 +44,7 @@ from .qt_compat import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QKeySequence,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -51,8 +54,10 @@ from .qt_compat import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QShortcut,
     QSpinBox,
     QSplitter,
+    QSystemTrayIcon,
     Qt,
     QTableWidget,
     QTableWidgetItem,
@@ -104,23 +109,35 @@ class _Signals(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, *, session_store: SessionStore | None = None, enable_tray: bool = True) -> None:
         super().__init__()
+        self._app_icon = make_app_icon()
         self.setWindowTitle(f"{APP_NAME} // v{__version__}")
-        self.setWindowIcon(make_app_icon())
-        self.resize(1060, 760)
-        self.setMinimumSize(860, 600)
+        self.setWindowIcon(self._app_icon)
+        self.resize(1080, 770)
+        self.setMinimumSize(880, 600)
         self.setAcceptDrops(True)
 
         self._signals = _Signals()
         self._signals.job_updated.connect(self._refresh_row)
         self._signals.batch_finished.connect(self._on_batch_finished)
 
+        self._session = session_store or SessionStore()
+        self._last_session_save = 0.0
         self._jobs: list[Job] = []
         self._engine: Engine | None = None
         self._worker_thread: threading.Thread | None = None
         self._running = False
         self._mode = "idle"  # "idle" | "inspect" | "download"
+        self._restored_unfinished = False
+
+        # Системный трей
+        self._tray: QSystemTrayIcon | None = None
+        self._tray_status_act: QAction | None = None
+        self._tray_stop_act: QAction | None = None
+        self._tray_toggle_act: QAction | None = None
+        self._tray_notified_hide = False
+        self._force_quit = False
 
         settings = _load_settings()
         self._theme = settings.get("theme", "dark")
@@ -128,7 +145,10 @@ class MainWindow(QMainWindow):
             self._theme = "dark"
 
         self._build_ui(settings)
+        self._setup_tray(enable_tray)
+        self._setup_shortcuts()
         self._apply_theme(self._theme)
+        self._restore_session()
         self._update_link_count()
 
     # ------------------------------------------------------------------ #
@@ -172,6 +192,13 @@ class MainWindow(QMainWindow):
         meta_lbl.setObjectName("TopMeta")
         meta_lbl.setTextFormat(Qt.TextFormat.PlainText)
         top_lay.addWidget(meta_lbl)
+
+        self.btn_tray = QPushButton("В ТРЕЙ")
+        self.btn_tray.setObjectName("ThemeBtn")
+        self.btn_tray.setToolTip("Свернуть окно в системный трей (работа продолжится в фоне)")
+        self.btn_tray.clicked.connect(self._hide_to_tray)
+        self.btn_tray.setVisible(False)  # показывается, если системный трей доступен
+        top_lay.addWidget(self.btn_tray)
 
         self.btn_theme = QPushButton("LIGHT")
         self.btn_theme.setObjectName("ThemeBtn")
@@ -222,12 +249,12 @@ class MainWindow(QMainWindow):
         proj_row.addWidget(self.project_edit, 1)
         root.addLayout(proj_row)
 
-        # Строка параметров: потоки, лимит скорости, автоманифест
+        # Строка параметров: потоки, лимит скорости, видео, манифест, трей
         opts_row = QHBoxLayout()
-        opts_row.setSpacing(14)
+        opts_row.setSpacing(12)
         lbl_opts = QLabel("ПАРАМЕТРЫ")
         lbl_opts.setProperty("role", "field-label")
-        lbl_opts.setFixedWidth(126)
+        lbl_opts.setFixedWidth(128)
         opts_row.addWidget(lbl_opts)
 
         lbl_thr = QLabel("ПОТОКОВ")
@@ -241,7 +268,7 @@ class MainWindow(QMainWindow):
         self.threads_spin.setToolTip("Общее число одновременно скачиваемых файлов по всей очереди")
         opts_row.addWidget(self.threads_spin)
 
-        lbl_lim = QLabel("ЛИМИТ (МБ/С)")
+        lbl_lim = QLabel("МБ/С")
         lbl_lim.setProperty("role", "field-label")
         opts_row.addWidget(lbl_lim)
 
@@ -274,12 +301,19 @@ class MainWindow(QMainWindow):
         self.quality_combo.setToolTip("Качество для видеохостингов (YouTube, VK, Rutube, Vimeo и др.)")
         opts_row.addWidget(self.quality_combo)
 
-        self.manifest_chk = QCheckBox("МАНИФЕСТ + SHA-256")
+        self.manifest_chk = QCheckBox("МАНИФЕСТ")
         self.manifest_chk.setChecked(bool(settings.get("write_manifest", False)))
         self.manifest_chk.setToolTip(
             "После завершения создавать MANIFEST.txt и SHA256SUMS.txt в папке проекта"
         )
         opts_row.addWidget(self.manifest_chk)
+
+        self.tray_chk = QCheckBox("ФОН В ТРЕЕ")
+        self.tray_chk.setChecked(bool(settings.get("minimize_to_tray", True)))
+        self.tray_chk.setToolTip(
+            "При нажатии × сворачивать в системный трей и продолжать загрузку в фоне (полный выход: Ctrl+Q или через трей)"
+        )
+        opts_row.addWidget(self.tray_chk)
 
         opts_row.addStretch(1)
         root.addLayout(opts_row)
@@ -416,6 +450,163 @@ class MainWindow(QMainWindow):
         outer_lay.addWidget(footer)
 
     # ------------------------------------------------------------------ #
+    # Системный трей и горячие клавиши
+    # ------------------------------------------------------------------ #
+    def _setup_tray(self, enable_tray: bool) -> None:
+        if not enable_tray or not QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_chk.setVisible(False)
+            self.btn_tray.setVisible(False)
+            return
+
+        tray = QSystemTrayIcon(self._app_icon, self)
+        tray.setToolTip(f"{APP_NAME} v{__version__} — готов")
+
+        menu = QMenu()
+        self._tray_toggle_act = QAction("Скрыть окно", self)
+        self._tray_toggle_act.triggered.connect(self._toggle_window_visibility)
+        menu.addAction(self._tray_toggle_act)
+
+        self._tray_status_act = QAction("Статус: готов", self)
+        self._tray_status_act.setEnabled(False)
+        menu.addAction(self._tray_status_act)
+
+        self._tray_stop_act = QAction("Остановить загрузку", self)
+        self._tray_stop_act.setEnabled(False)
+        self._tray_stop_act.triggered.connect(self._stop_download)
+        menu.addAction(self._tray_stop_act)
+
+        menu.addSeparator()
+
+        act_quit = QAction("Выход (Ctrl+Q)", self)
+        act_quit.triggered.connect(self._quit_app)
+        menu.addAction(act_quit)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+
+        self._tray = tray
+        self.btn_tray.setVisible(True)
+        self.tray_chk.setVisible(True)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.setQuitOnLastWindowClosed(False)
+
+    def _setup_shortcuts(self) -> None:
+        quit_sc = QShortcut(QKeySequence("Ctrl+Q"), self)
+        quit_sc.activated.connect(self._quit_app)
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self._toggle_window_visibility()
+
+    def _toggle_window_visibility(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self._hide_to_tray()
+        else:
+            self._show_from_tray()
+
+    def _show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if self._tray_toggle_act:
+            self._tray_toggle_act.setText("Скрыть окно")
+
+    def _hide_to_tray(self) -> None:
+        if not self._tray or not self._tray.isVisible():
+            self.showMinimized()
+            return
+        self._save_session(force=True)
+        self.hide()
+        if self._tray_toggle_act:
+            self._tray_toggle_act.setText("Показать окно")
+        if not self._tray_notified_hide:
+            self._tray_notified_hide = True
+            msg = (
+                "Загрузка продолжается в фоне. Клик по иконке вернёт окно."
+                if self._running
+                else "Невод свёрнут в системный трей. Полный выход — через меню трея или Ctrl+Q."
+            )
+            self._tray.showMessage(APP_NAME, msg, self._app_icon, 3000)
+
+    def _update_tray_status(self, text: str) -> None:
+        if not self._tray:
+            return
+        short = text if len(text) <= 96 else text[:93] + "…"
+        self._tray.setToolTip(f"{APP_NAME} // {short}")
+        if self._tray_status_act:
+            self._tray_status_act.setText(short)
+        if self._tray_stop_act:
+            self._tray_stop_act.setEnabled(self._running)
+
+    def _quit_app(self) -> None:
+        self._force_quit = True
+        self._persist_settings()
+        self._save_session(force=True, interrupted=self._running)
+        if self._running and self._engine:
+            self._engine.stop()
+            if self._worker_thread and self._worker_thread.is_alive():
+                self._worker_thread.join(timeout=1.5)
+        if self._tray:
+            self._tray.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    # ------------------------------------------------------------------ #
+    # Сохранение и восстановление сессии
+    # ------------------------------------------------------------------ #
+    def _save_session(self, *, force: bool = False, interrupted: bool = False) -> None:
+        now = time.monotonic()
+        if not force and (now - self._last_session_save) < 2.0:
+            return
+        self._last_session_save = now
+        self._session.save(
+            links_text=self.links_edit.toPlainText(),
+            base_dir=self.dest_edit.text().strip(),
+            project_name=self.project_edit.text().strip(),
+            mode=self._mode,
+            jobs=self._jobs,
+            interrupted=interrupted,
+        )
+
+    def _restore_session(self) -> None:
+        data = self._session.load()
+        if not data:
+            return
+        if data["base_dir"]:
+            self.dest_edit.setText(data["base_dir"])
+        if data["project_name"]:
+            self.project_edit.setText(data["project_name"])
+        if data["links_text"]:
+            self.links_edit.setPlainText(data["links_text"])
+
+        jobs: list[Job] = data["jobs"]
+        if not jobs:
+            return
+
+        self._jobs = jobs
+        self._mode = data["mode"] if data["mode"] in ("inspect", "download") else "download"
+        unfinished = sum(1 for j in jobs if not j.ok and j.status != Status.READY)
+        self._restored_unfinished = unfinished > 0
+        self._populate_table()
+
+        has_bad = any(j.status in (Status.FAILED, Status.PARTIAL, Status.CANCELLED) for j in self._jobs)
+        self.btn_retry.setEnabled(has_bad)
+        self.btn_report.setEnabled(has_bad)
+        if self._restored_unfinished:
+            done = sum(1 for j in self._jobs if j.ok)
+            self.lbl_summary.setText(
+                f"СЕССИЯ ВОССТАНОВЛЕНА: ГОТОВО {done}/{len(self._jobs)}   |   "
+                f"ОСТАЛОСЬ: {unfinished}   —   НАЖМИТЕ «СКАЧАТЬ» ДЛЯ ПРОДОЛЖЕНИЯ"
+            )
+
+    # ------------------------------------------------------------------ #
     # Тема и настройки
     # ------------------------------------------------------------------ #
     def _apply_theme(self, theme_name: str) -> None:
@@ -439,6 +630,7 @@ class MainWindow(QMainWindow):
                 "speed_limit_mbps": round(self.limit_spin.value(), 1),
                 "media_quality": str(self.quality_combo.currentData() or DEFAULT_MEDIA_QUALITY),
                 "write_manifest": self.manifest_chk.isChecked(),
+                "minimize_to_tray": self.tray_chk.isChecked(),
                 "theme": self._theme,
             }
         )
@@ -539,13 +731,22 @@ class MainWindow(QMainWindow):
 
     def _clear_input(self) -> None:
         self.links_edit.clear()
+        if not self._running:
+            self._jobs = []
+            self._mode = "idle"
+            self._restored_unfinished = False
+            self.table.setRowCount(0)
+            self.btn_retry.setEnabled(False)
+            self.btn_report.setEnabled(False)
+            self._session.clear()
+            self._refresh_summary()
 
     def _update_link_count(self) -> None:
         links = extract_links(self.links_edit.toPlainText())
         self.lbl_count.setText(f"ССЫЛОК: {len(links)}")
 
     # ------------------------------------------------------------------ #
-    # Разведка / Скачивание / Остановка / Повтор
+    # Разведка / Скачивание / Продолжение сессии / Остановка / Повтор
     # ------------------------------------------------------------------ #
     def _start_inspect(self) -> None:
         if self._running:
@@ -554,6 +755,7 @@ class MainWindow(QMainWindow):
         if not links:
             self._show_notice(APP_NAME, "Добавьте хотя бы одну ссылку для проверки.")
             return
+        self._restored_unfinished = False
         self._jobs = [Job(url=u) for u in links]
         self._populate_table()
         self._launch_engine(self._jobs, mode="inspect")
@@ -566,17 +768,33 @@ class MainWindow(QMainWindow):
             self._show_notice(APP_NAME, "Добавьте хотя бы одну ссылку для скачивания.")
             return
 
-        # Если сразу перед этим делали «Разведку» для того же списка — переиспользуем кэш!
+        same_list = [j.url for j in self._jobs] == links and bool(self._jobs)
+
+        # 1. Если сразу перед этим делали «Разведку» — переиспользуем кэш
         reuse_inspected = (
-            self._mode == "inspect"
-            and [j.url for j in self._jobs] == links
+            same_list
+            and self._mode == "inspect"
             and any(j.status == Status.READY for j in self._jobs)
         )
-        if not reuse_inspected:
+        # 2. Если есть незавершённая сессия с уже готовыми строками — докачиваем только оставшиеся
+        unfinished_only = (
+            same_list
+            and not reuse_inspected
+            and any(j.ok for j in self._jobs)
+            and any(not j.ok for j in self._jobs)
+        )
+
+        self._restored_unfinished = False
+        if reuse_inspected:
+            batch = self._jobs
+        elif unfinished_only:
+            batch = [j for j in self._jobs if not j.ok]
+        else:
             self._jobs = [Job(url=u) for u in links]
             self._populate_table()
+            batch = self._jobs
 
-        self._launch_engine(self._jobs, mode="download")
+        self._launch_engine(batch, mode="download")
 
     def _retry_failed(self) -> None:
         if self._running:
@@ -600,6 +818,7 @@ class MainWindow(QMainWindow):
         self.btn_stop.setEnabled(True)
         self.btn_retry.setEnabled(False)
         self.btn_report.setEnabled(False)
+        self._save_session(force=True, interrupted=True)
 
         index_map = {id(j): idx for idx, j in enumerate(self._jobs)}
 
@@ -644,7 +863,22 @@ class MainWindow(QMainWindow):
         has_bad = any(j.status in (Status.FAILED, Status.PARTIAL, Status.CANCELLED) for j in self._jobs)
         self.btn_retry.setEnabled(has_bad)
         self.btn_report.setEnabled(has_bad)
+        self._save_session(force=True, interrupted=False)
         self._refresh_summary()
+
+        # Нативное уведомление, если окно свёрнуто в трей
+        if self._tray and self._tray.isVisible() and not self.isVisible():
+            done = sum(1 for j in self._jobs if j.status == Status.DONE)
+            ready = sum(1 for j in self._jobs if j.status == Status.READY)
+            bad = sum(1 for j in self._jobs if j.status in (Status.FAILED, Status.PARTIAL))
+            if self._mode == "inspect":
+                title = f"{APP_NAME} — разведка завершена"
+                body = f"Готово к загрузке: {ready}/{len(self._jobs)} • Ошибок: {bad}"
+            else:
+                total_bytes = sum(j.done_bytes for j in self._jobs)
+                title = f"{APP_NAME} — загрузка завершена"
+                body = f"Готово: {done}/{len(self._jobs)} • Ошибок: {bad} • Скачано: {human_size(total_bytes)}"
+            self._tray.showMessage(title, body, self._app_icon, 5000)
 
     # ------------------------------------------------------------------ #
     # Таблица очереди и сводка
@@ -722,12 +956,15 @@ class MainWindow(QMainWindow):
 
         self._apply_row_colors(row)
         self._refresh_summary()
+        if self._running:
+            self._save_session(force=j.finished, interrupted=True)
 
     def _refresh_summary(self) -> None:
         total = len(self._jobs)
         if not total:
             self.progress_bar.setValue(0)
             self.lbl_summary.setText("ГОТОВ К РАБОТЕ")
+            self._update_tray_status("готов")
             return
 
         if self._mode == "inspect":
@@ -750,7 +987,9 @@ class MainWindow(QMainWindow):
                 parts.append(f"СВОБОДНО: {human_size(free)}")
                 if total_bytes > free:
                     parts.append("[!] НЕ ХВАТАЕТ МЕСТА НА ДИСКЕ")
-            self.lbl_summary.setText("   |   ".join(parts))
+            summary = "   |   ".join(parts)
+            self.lbl_summary.setText(summary)
+            self._update_tray_status(f"разведка {checked}/{total}")
             return
 
         done = sum(1 for j in self._jobs if j.status == Status.DONE)
@@ -766,7 +1005,10 @@ class MainWindow(QMainWindow):
             parts.append(f"ЛИМИТ: {self.limit_spin.value():.1f} МБ/С")
         if not self._running and self._engine and self._engine.manifest_paths:
             parts.append(f"MANIFEST: {len(self._engine.manifest_paths)} Ф.")
-        self.lbl_summary.setText("   |   ".join(parts))
+        summary = "   |   ".join(parts)
+        self.lbl_summary.setText(summary)
+        tray_state = f"загрузка {done}/{total} · {human_size(total_bytes)}" if self._running else f"готово {done}/{total}"
+        self._update_tray_status(tray_state)
 
     def _open_row_dir(self) -> None:
         row = self.table.currentRow()
@@ -832,8 +1074,25 @@ class MainWindow(QMainWindow):
         self._show_notice(APP_NAME, f"Отчёт сохранён:\n{path}")
 
     def closeEvent(self, event) -> None:
+        self._persist_settings()
+        # Если трей активен и включён «Фон в трее» (или идёт загрузка) — прячем в трей вместо выхода
+        if (
+            not self._force_quit
+            and self._tray is not None
+            and self._tray.isVisible()
+            and (self._running or self.tray_chk.isChecked())
+        ):
+            event.ignore()
+            self._hide_to_tray()
+            return
+
+        self._save_session(force=True, interrupted=self._running)
         if self._running and self._engine:
             self._engine.stop()
+            if self._worker_thread and self._worker_thread.is_alive():
+                self._worker_thread.join(timeout=1.5)
+        if self._tray:
+            self._tray.hide()
         super().closeEvent(event)
 
 

@@ -6,7 +6,17 @@ from __future__ import annotations
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtCore import QByteArray, QObject, Qt, QUrl, Signal
-    from PySide6.QtGui import QAction, QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPixmap
+    from PySide6.QtGui import (
+        QAction,
+        QColor,
+        QDragEnterEvent,
+        QDropEvent,
+        QFont,
+        QIcon,
+        QKeySequence,
+        QPixmap,
+        QShortcut,
+    )
     from PySide6.QtWidgets import (
         QApplication,
         QCheckBox,
@@ -26,6 +36,7 @@ try:
         QPushButton,
         QSpinBox,
         QSplitter,
+        QSystemTrayIcon,
         QTableWidget,
         QTableWidgetItem,
         QVBoxLayout,
@@ -49,7 +60,9 @@ except ImportError:
         QDropEvent,
         QFont,
         QIcon,
+        QKeySequence,
         QPixmap,
+        QShortcut,
     )
     from PyQt6.QtWidgets import (  # type: ignore[no-redef]
         QApplication,
@@ -70,6 +83,7 @@ except ImportError:
         QPushButton,
         QSpinBox,
         QSplitter,
+        QSystemTrayIcon,
         QTableWidget,
         QTableWidgetItem,
         QVBoxLayout,
@@ -94,7 +108,9 @@ __all__ = [
     "QDropEvent",
     "QFont",
     "QIcon",
+    "QKeySequence",
     "QPixmap",
+    "QShortcut",
     "QApplication",
     "QCheckBox",
     "QComboBox",
@@ -113,6 +129,7 @@ __all__ = [
     "QPushButton",
     "QSpinBox",
     "QSplitter",
+    "QSystemTrayIcon",
     "QTableWidget",
     "QTableWidgetItem",
     "QVBoxLayout",
