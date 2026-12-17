@@ -52,6 +52,10 @@ class LinkError(Exception):
     """Ошибка с понятным пользователю текстом."""
 
 
+class TransientLinkError(LinkError):
+    """Временная ошибка облака (429 / таймаут / перегрузка) — подлежит повтору."""
+
+
 class Cancelled(Exception):
     pass
 
@@ -122,6 +126,7 @@ class RemoteFile:
     allowed_hosts: tuple[str, ...] | None = None
     headers: dict[str, str] | None = None
     processor_factory: Callable[[], StreamProcessor] | None = None
+    on_error: Callable[[], None] | None = None
 
     def resolve_url(self, session: requests.Session) -> str:
         if self.get_url is not None:
@@ -520,10 +525,18 @@ def download_file(
             raise
         except SecurityError as exc:
             raise LinkError(_friendly(exc)) from exc
+        except TransientLinkError as exc:
+            last_err = exc
+            if rf.on_error:
+                rf.on_error()
+            if attempt < MAX_RETRIES:
+                cancel.wait(min(2**attempt, 8))
         except LinkError:
             raise
         except (requests.RequestException, OSError) as exc:
             last_err = exc
+            if rf.on_error:
+                rf.on_error()
             if (
                 isinstance(exc, requests.HTTPError)
                 and exc.response is not None
@@ -532,7 +545,8 @@ def download_file(
                 break
             if isinstance(exc, requests.SSLError):
                 break
-            time.sleep(min(2**attempt, 8))
+            if attempt < MAX_RETRIES:
+                cancel.wait(min(2**attempt, 8))
     raise LinkError(_friendly(last_err))
 
 

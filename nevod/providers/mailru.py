@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from urllib.parse import quote, unquote, urlparse
 
@@ -14,17 +15,29 @@ from ..constants import (
     MAX_FILES_PER_JOB,
     MAX_FOLDER_DEPTH,
 )
-from ..core import LinkError, RemoteFile, Resolved
+from ..core import LinkError, RemoteFile, Resolved, TransientLinkError
 from ..security import SecurityError, read_limited_bytes, safe_request, validate_url
 from .base import Provider
 
 API = "https://cloud.mail.ru/api/v2"
 PAGE = 500
+DISPATCHER_TTL_SEC = 60.0
 
 
 class MailRuProvider(Provider):
     title = "Mail.ru"
     hosts = ("cloud.mail.ru",)
+
+    def __init__(self) -> None:
+        self._disp_lock = threading.Lock()
+        self._disp_api: str = ""
+        self._disp_base: str = ""
+        self._disp_expires: float = 0.0
+
+    def invalidate_dispatcher(self) -> None:
+        with self._disp_lock:
+            self._disp_base = ""
+            self._disp_expires = 0.0
 
     def matches(self, url: str) -> bool:
         return super().matches(url) and "/public/" in urlparse(url).path
@@ -113,6 +126,7 @@ class MailRuProvider(Provider):
                 s, _wl, allow_private=allow_private, allowed_hosts=allowed_hosts
             ),
             allowed_hosts=allowed_hosts,
+            on_error=self.invalidate_dispatcher,
         )
 
     def _api(
@@ -142,12 +156,14 @@ class MailRuProvider(Provider):
         except SecurityError:
             raise
         except requests.RequestException as exc:
-            raise LinkError("Облако Mail.ru не отвечает") from exc
+            raise TransientLinkError("Облако Mail.ru не отвечает") from exc
 
         try:
             data = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            raise LinkError("Облако Mail.ru вернуло страницу проверки (антибот/капча) — повторите позже") from None
+            raise TransientLinkError(
+                "Облако Mail.ru временно вернуло страницу проверки — повторите позже"
+            ) from None
 
         status = data.get("status", http_code)
         if status == 200:
@@ -163,8 +179,8 @@ class MailRuProvider(Provider):
             raise LinkError("доступ по ссылке закрыт владельцем")
         if status == 451:
             raise LinkError("файл заблокирован по требованию правообладателя/закона")
-        if status == 429:
-            raise LinkError("Облако Mail.ru просит подождать (слишком много запросов)")
+        if status == 429 or (isinstance(status, int) and status >= 500):
+            raise TransientLinkError("Облако Mail.ru просит подождать (слишком много запросов)")
         raise LinkError(f"Облако Mail.ru вернуло ошибку {status} {err}".strip())
 
     def _folder_page(
@@ -181,6 +197,34 @@ class MailRuProvider(Provider):
             weblink=weblink, offset=offset, limit=PAGE, api=2,
         )
 
+    def _get_dispatcher_base(
+        self,
+        session: requests.Session,
+        *,
+        allow_private: bool,
+        allowed_hosts: tuple[str, ...] | None,
+    ) -> str:
+        now = time.monotonic()
+        with self._disp_lock:
+            if self._disp_base and self._disp_api == API and now < self._disp_expires:
+                return self._disp_base
+
+        body = self._api(
+            session, "dispatcher", allow_private=allow_private, allowed_hosts=allowed_hosts,
+            api=2, email="anonym", _=int(time.time() * 1000),
+        )
+        try:
+            base = str(body["weblink_get"][0]["url"]).rstrip("/")
+        except (KeyError, IndexError, TypeError):
+            raise TransientLinkError("Облако Mail.ru не выдало сервер для скачивания") from None
+
+        validate_url(base, allow_private=allow_private, allowed_hosts=allowed_hosts, require_https=not allow_private)
+        with self._disp_lock:
+            self._disp_api = API
+            self._disp_base = base
+            self._disp_expires = time.monotonic() + DISPATCHER_TTL_SEC
+        return base
+
     def _download_url(
         self,
         session: requests.Session,
@@ -189,14 +233,7 @@ class MailRuProvider(Provider):
         allow_private: bool,
         allowed_hosts: tuple[str, ...] | None,
     ) -> str:
-        body = self._api(
-            session, "dispatcher", allow_private=allow_private, allowed_hosts=allowed_hosts,
-            api=2, email="anonym", _=int(time.time() * 1000),
-        )
-        try:
-            base = body["weblink_get"][0]["url"]
-        except (KeyError, IndexError, TypeError):
-            raise LinkError("Облако Mail.ru не выдало сервер для скачивания") from None
-        full = f"{base.rstrip('/')}/{quote(weblink, safe='/')}"
+        base = self._get_dispatcher_base(session, allow_private=allow_private, allowed_hosts=allowed_hosts)
+        full = f"{base}/{quote(weblink, safe='/')}"
         validate_url(full, allow_private=allow_private, allowed_hosts=allowed_hosts, require_https=not allow_private)
         return full

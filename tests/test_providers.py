@@ -95,7 +95,10 @@ class MockMailRuProviderTest(unittest.TestCase):
             "P1/ROOT/Макеты/v1/design.txt": "привет макет".encode("utf-8"),
             "P1/ROOT/Исходники/photo.bin": b"\x00\x01\x02" * 1000,
         }
+        self.dispatcher_calls = 0
+        self.fail_first_dispatcher_429 = False
         files = self.files
+        test_case = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -113,6 +116,10 @@ class MockMailRuProviderTest(unittest.TestCase):
                 parsed = urlparse(self.path)
                 qs = parse_qs(parsed.query)
                 if parsed.path == "/api/v2/dispatcher":
+                    test_case.dispatcher_calls += 1
+                    if test_case.fail_first_dispatcher_429 and test_case.dispatcher_calls == 1:
+                        self._json({"status": 429, "body": {}}, code=429)
+                        return
                     host, port = self.server.server_address
                     self._json({"status": 200, "body": {"weblink_get": [{"url": f"http://{host}:{port}/dl"}]}})
                     return
@@ -200,6 +207,27 @@ class MockMailRuProviderTest(unittest.TestCase):
             engine.run([again])
             self.assertEqual(again.status, Status.DONE)
             self.assertEqual(again.skipped_files, 3)
+
+    def test_dispatcher_cache_and_transient_429_retry(self) -> None:
+        # Сбросим кэш провайдера и заставим первый вызов dispatcher вернуть 429
+        prov = find_provider("https://cloud.mail.ru/public/P1/ROOT")
+        assert isinstance(prov, mailru_mod.MailRuProvider)
+        prov.invalidate_dispatcher()
+        self.dispatcher_calls = 0
+        self.fail_first_dispatcher_429 = True
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp) / "dl"
+            hist = History(Path(tmp) / "history.json")
+            # 1 поток, чтобы гарантировать 1 первичный 429 + 1 успешный dispatcher, затем кэш для остальных 2 файлов
+            engine = Engine(base_dir=base, file_workers=1, allow_private=True, history=hist)
+            job = Job(url="https://cloud.mail.ru/public/P1/ROOT")
+            engine.run([job])
+
+            self.assertEqual(job.status, Status.DONE, msg=job.error)
+            self.assertEqual(job.done_files, 3)
+            # 1-й вызов получил 429, 2-й успешен и закэширован для остальных 2 файлов => всего 2 вызова вместо 4
+            self.assertEqual(self.dispatcher_calls, 2)
 
 
 class MockMegaCryptoProviderTest(unittest.TestCase):
