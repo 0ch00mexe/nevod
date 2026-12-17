@@ -26,6 +26,9 @@ def job_to_dict(job: Job) -> dict:
         "done_files": job.done_files,
         "skipped_files": job.skipped_files,
         "failed_files": job.failed_files,
+        "junk_files": job.junk_files,
+        "junk_dest": str(job.junk_dest) if job.junk_dest else None,
+        "junk_items": list(job.junk_items[:MAX_STORED_FILE_ERRORS]),
         "total_bytes": job.total_bytes,
         "done_bytes": job.done_bytes,
         "error": job.error,
@@ -42,6 +45,8 @@ def job_from_dict(data: dict) -> Job | None:
     status = Status.QUEUED if raw_status in _IN_FLIGHT_STATUSES else raw_status
     dest_raw = data.get("dest")
     dest = Path(dest_raw) if isinstance(dest_raw, str) and dest_raw else None
+    junk_dest_raw = data.get("junk_dest")
+    junk_dest = Path(junk_dest_raw) if isinstance(junk_dest_raw, str) and junk_dest_raw else None
     return Job(
         url=url,
         provider=str(data.get("provider") or "—"),
@@ -52,6 +57,9 @@ def job_from_dict(data: dict) -> Job | None:
         done_files=int(data.get("done_files") or 0),
         skipped_files=int(data.get("skipped_files") or 0),
         failed_files=int(data.get("failed_files") or 0),
+        junk_files=int(data.get("junk_files") or 0),
+        junk_dest=junk_dest,
+        junk_items=[str(e) for e in (data.get("junk_items") or [])[:MAX_STORED_FILE_ERRORS]],
         total_bytes=int(data.get("total_bytes") or 0),
         done_bytes=int(data.get("done_bytes") or 0),
         error=str(data.get("error") or ""),

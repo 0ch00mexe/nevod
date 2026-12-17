@@ -33,6 +33,7 @@ from .constants import (
     USER_AGENT,
     __version__,
 )
+from .junk import JUNK_DIR_NAME, is_junk_file
 from .security import (
     SecurityError,
     assert_no_symlinks,
@@ -191,11 +192,14 @@ class Job:
     done_files: int = 0
     skipped_files: int = 0
     failed_files: int = 0
+    junk_files: int = 0
     total_bytes: int = 0
     done_bytes: int = 0
     current: str = ""
     error: str = ""
     file_errors: list[str] = field(default_factory=list)
+    junk_items: list[str] = field(default_factory=list)
+    junk_dest: Path | None = None
     records: list[DownloadedRecord] = field(default_factory=list)
     _resolved: Resolved | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -218,10 +222,12 @@ class Job:
 
     def reset(self, *, keep_resolved: bool = False) -> None:
         self.status = Status.QUEUED
-        self.done_files = self.skipped_files = self.failed_files = 0
+        self.done_files = self.skipped_files = self.failed_files = self.junk_files = 0
         self.done_bytes = 0
         self.current = self.error = ""
         self.file_errors = []
+        self.junk_items = []
+        self.junk_dest = None
         self.records = []
         if not keep_resolved:
             self.total_files = 0
@@ -730,6 +736,7 @@ class Engine:
         link_workers: int | None = None,
         speed_limit_mbps: float = 0.0,
         media_quality: str = DEFAULT_MEDIA_QUALITY,
+        quarantine_junk: bool = False,
         write_manifest: bool = False,
         is_project_root: bool = False,
         allow_private: bool = False,
@@ -745,6 +752,7 @@ class Engine:
         self.resolve_workers = max(1, min(link_workers if link_workers is not None else self.file_workers, 4))
         self.rate_limiter = RateLimiter(speed_limit_mbps * 1024 * 1024 if speed_limit_mbps > 0 else 0.0)
         self.media_quality = media_quality if media_quality in MEDIA_QUALITIES else DEFAULT_MEDIA_QUALITY
+        self.quarantine_junk = bool(quarantine_junk)
         self.write_manifest = write_manifest
         self.is_project_root = is_project_root
         self.allow_private = allow_private
@@ -825,21 +833,34 @@ class Engine:
                 return
             assert job.dest is not None
             job.current = rf.rel_path
+
+            junk_reason = is_junk_file(rf.rel_path, rf.size) if self.quarantine_junk else None
+            if junk_reason is not None:
+                q_root = resolve_safe_path(self.base_dir, JUNK_DIR_NAME)
+                target_dir = resolve_safe_path(q_root, job.project) if job.project else q_root
+            else:
+                target_dir = job.dest
+
             try:
                 res, recs = download_file(
                     worker_session(),
                     rf,
-                    job.dest,
+                    target_dir,
                     job,
                     self.cancel,
                     allow_private=self.allow_private,
                     rate_limiter=self.rate_limiter if self.rate_limiter.enabled else None,
-                    compute_hash=self.write_manifest,
+                    compute_hash=self.write_manifest and junk_reason is None,
                 )
                 with job._lock:
                     job.done_files += 1
                     job.skipped_files += int(res == "skip")
-                    job.records.extend(recs)
+                    if junk_reason is not None:
+                        job.junk_files += 1
+                        job.junk_dest = target_dir
+                        job.junk_items.append(f"{rf.rel_path}  [{junk_reason}]")
+                    else:
+                        job.records.extend(recs)
             except Cancelled:
                 pass
             except LinkError as exc:
@@ -904,6 +925,12 @@ class Engine:
 
             job.total_files = len(resolved.files)
             job.total_bytes = sum(f.size or 0 for f in resolved.files)
+            if self.quarantine_junk and not for_download:
+                for f in resolved.files:
+                    reason = is_junk_file(f.rel_path, f.size)
+                    if reason is not None:
+                        job.junk_files += 1
+                        job.junk_items.append(f"{f.rel_path}  [{reason}]")
             job.status = Status.DOWNLOADING if for_download else Status.READY
         except Cancelled:
             job.status = Status.CANCELLED

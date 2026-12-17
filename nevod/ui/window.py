@@ -308,7 +308,15 @@ class MainWindow(QMainWindow):
         )
         opts_row.addWidget(self.manifest_chk)
 
-        self.tray_chk = QCheckBox("ФОН В ТРЕЕ")
+        self.junk_chk = QCheckBox("МУСОР → _мусор")
+        self.junk_chk.setChecked(bool(settings.get("quarantine_junk", True)))
+        self.junk_chk.setToolTip(
+            "Складывать рекламные .url, «Прочти перед изучением» и системный мусор в отдельную папку _мусор.\n"
+            "Видео, архивы, исходники и любые файлы ≥ 2 МБ никогда не перемещаются."
+        )
+        opts_row.addWidget(self.junk_chk)
+
+        self.tray_chk = QCheckBox("ТРЕЙ")
         self.tray_chk.setChecked(bool(settings.get("minimize_to_tray", True)))
         self.tray_chk.setToolTip(
             "При нажатии × сворачивать в системный трей и продолжать загрузку в фоне (полный выход: Ctrl+Q или через трей)"
@@ -630,6 +638,7 @@ class MainWindow(QMainWindow):
                 "speed_limit_mbps": round(self.limit_spin.value(), 1),
                 "media_quality": str(self.quality_combo.currentData() or DEFAULT_MEDIA_QUALITY),
                 "write_manifest": self.manifest_chk.isChecked(),
+                "quarantine_junk": self.junk_chk.isChecked(),
                 "minimize_to_tray": self.tray_chk.isChecked(),
                 "theme": self._theme,
             }
@@ -833,6 +842,7 @@ class MainWindow(QMainWindow):
             file_workers=self.threads_spin.value(),
             speed_limit_mbps=self.limit_spin.value(),
             media_quality=str(self.quality_combo.currentData() or DEFAULT_MEDIA_QUALITY),
+            quarantine_junk=self.junk_chk.isChecked(),
             write_manifest=self.manifest_chk.isChecked(),
             is_project_root=is_proj,
         )
@@ -934,9 +944,15 @@ class MainWindow(QMainWindow):
         elif j.current:
             detail = j.current
         elif j.status == Status.READY:
-            detail = f"готово к загрузке → {j.dest}" if j.dest else "готово к загрузке"
+            junk_note = f"  (в _мусор: {j.junk_files})" if j.junk_files else ""
+            detail = (f"готово → {j.dest}" if j.dest else "готово к загрузке") + junk_note
         elif j.status == Status.DONE:
-            detail = f"пропущено (уже на диске): {j.skipped_files}" if j.skipped_files else str(j.dest or "")
+            notes = []
+            if j.skipped_files:
+                notes.append(f"пропущено: {j.skipped_files}")
+            if j.junk_files:
+                notes.append(f"в _мусор: {j.junk_files}")
+            detail = " · ".join(notes) if notes else str(j.dest or "")
         else:
             detail = j.display_url if j.project else ""
 
@@ -1001,6 +1017,9 @@ class MainWindow(QMainWindow):
         parts = [f"ГОТОВО: {done}/{total}", f"ОШИБОК: {bad}"]
         if total_bytes:
             parts.append(f"СКАЧАНО: {human_size(total_bytes)}")
+        total_junk = sum(j.junk_files for j in self._jobs)
+        if total_junk:
+            parts.append(f"В _МУСОР: {total_junk}")
         if self.limit_spin.value() > 0:
             parts.append(f"ЛИМИТ: {self.limit_spin.value():.1f} МБ/С")
         if not self._running and self._engine and self._engine.manifest_paths:
@@ -1031,6 +1050,22 @@ class MainWindow(QMainWindow):
         act_open.setEnabled(bool(j.dest and j.dest.exists()))
         act_open.triggered.connect(lambda: j.dest and open_path(j.dest))
         menu.addAction(act_open)
+
+        if j.junk_dest and j.junk_dest.exists():
+            act_open_junk = QAction("Открыть папку _мусор", self)
+            act_open_junk.triggered.connect(lambda: j.junk_dest and open_path(j.junk_dest))
+            menu.addAction(act_open_junk)
+
+        if j.junk_items:
+            act_junk = QAction(f"Что ушло в _мусор ({j.junk_files})", self)
+            act_junk.triggered.connect(
+                lambda: self._show_notice(
+                    f"Карантин _мусор: {j.project or j.display_url}",
+                    "\n".join(j.junk_items[:80])
+                    + (f"\n… и ещё {len(j.junk_items) - 80}" if len(j.junk_items) > 80 else ""),
+                )
+            )
+            menu.addAction(act_junk)
 
         act_copy = QAction("Копировать исходную ссылку", self)
         act_copy.triggered.connect(lambda: QApplication.clipboard().setText(j.url))

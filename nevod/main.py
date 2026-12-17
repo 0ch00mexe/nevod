@@ -81,6 +81,13 @@ def _self_test() -> int:
     assert "SECRETKEY" not in redact_url("https://mega.nz/file/ABCD#SECRETKEY")
     assert RateLimiter(1024 * 1024).enabled and not RateLimiter(0).enabled
 
+    from .junk import is_junk_file
+
+    assert is_junk_file("[WWW.SW.BAND] Прочти перед изучением!.docx", 360_000) is not None
+    assert is_junk_file("[DMC.RIP] Качай редкие курсы!.url", 106) is not None
+    assert is_junk_file("[SW.BAND] Цветоводство.docx", 15_000) is None
+    assert is_junk_file("[S1.SLIV.ONE] Руководство по созданию усадьбы.pdf", 86_000_000) is None
+
     from .providers.mega import MegaStreamDecryptor  # noqa: F401
 
     print(f"{APP_NAME} v{__version__} self-test: OK")
@@ -132,6 +139,7 @@ def _run_cli(args: argparse.Namespace) -> int:
         file_workers=args.threads,
         speed_limit_mbps=args.limit_mbps,
         media_quality=args.quality,
+        quarantine_junk=args.quarantine_junk,
         write_manifest=args.manifest,
         is_project_root=is_project_root,
     )
@@ -187,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Качество для видеосервисов (best, 1080p, 720p, audio)",
     )
     parser.add_argument("--check", "--dry-run", dest="check", action="store_true", help="Режим «Разведка» без скачивания")
+    parser.add_argument("--quarantine-junk", action="store_true", help="Складывать рекламный/системный мусор в папку _мусор")
     parser.add_argument("--manifest", action="store_true", help="Создать MANIFEST.txt и SHA256SUMS.txt")
     parser.add_argument("--cli", action="store_true", help="Запуск в консольном режиме без окна")
     parser.add_argument("--version", action="store_true", help="Показать версию и выйти")
