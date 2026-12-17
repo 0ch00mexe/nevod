@@ -28,6 +28,8 @@ from ..core import (
     human_size,
     open_path,
 )
+from ..providers import find_provider
+from ..providers.media import MediaProvider
 from ..security import SecurityError, safe_name, secure_write_text
 from ..session import SessionStore
 from .icon import make_app_icon
@@ -268,7 +270,7 @@ class MainWindow(QMainWindow):
         self.threads_spin.setToolTip("Общее число одновременно скачиваемых файлов по всей очереди")
         opts_row.addWidget(self.threads_spin)
 
-        lbl_lim = QLabel("МБ/С")
+        lbl_lim = QLabel("ЛИМИТ МБ/С")
         lbl_lim.setProperty("role", "field-label")
         opts_row.addWidget(lbl_lim)
 
@@ -279,12 +281,12 @@ class MainWindow(QMainWindow):
         self.limit_spin.setSpecialValueText("∞")
         self.limit_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.PlusMinus)
         self.limit_spin.setValue(float(settings.get("speed_limit_mbps", 0.0)))
-        self.limit_spin.setToolTip("Ограничение общей скорости скачивания в МБ/с (0 = без лимита)")
+        self.limit_spin.setToolTip("Общий лимит скорости на все потоки суммарно в МБ/с (∞ = без лимита)")
         opts_row.addWidget(self.limit_spin)
 
-        lbl_q = QLabel("ВИДЕО")
-        lbl_q.setProperty("role", "field-label")
-        opts_row.addWidget(lbl_q)
+        self._lbl_quality = QLabel("ВИДЕО")
+        self._lbl_quality.setProperty("role", "field-label")
+        opts_row.addWidget(self._lbl_quality)
 
         self.quality_combo = QComboBox()
         for q_val, q_lbl in (
@@ -300,6 +302,8 @@ class MainWindow(QMainWindow):
             self.quality_combo.setCurrentIndex(idx)
         self.quality_combo.setToolTip("Качество для видеохостингов (YouTube, VK, Rutube, Vimeo и др.)")
         opts_row.addWidget(self.quality_combo)
+        self._lbl_quality.setVisible(False)
+        self.quality_combo.setVisible(False)
 
         self.manifest_chk = QCheckBox("МАНИФЕСТ")
         self.manifest_chk.setChecked(bool(settings.get("write_manifest", False)))
@@ -753,6 +757,9 @@ class MainWindow(QMainWindow):
     def _update_link_count(self) -> None:
         links = extract_links(self.links_edit.toPlainText())
         self.lbl_count.setText(f"ССЫЛОК: {len(links)}")
+        has_media = any(isinstance(find_provider(u), MediaProvider) for u in links)
+        self._lbl_quality.setVisible(has_media)
+        self.quality_combo.setVisible(has_media)
 
     # ------------------------------------------------------------------ #
     # Разведка / Скачивание / Продолжение сессии / Остановка / Повтор
