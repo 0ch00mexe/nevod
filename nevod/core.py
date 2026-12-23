@@ -840,6 +840,9 @@ class Engine:
                 tls_local.session = s
                 with sess_lock:
                     created_sessions.append(s)
+            else:
+                # Очищаем cookies между задачами, чтобы они не утекали между разными ссылками
+                s.cookies.clear()
             return s
 
         remaining_per_job: dict[int, int] = {id(j): len(j._resolved.files) for j in ready_jobs if j._resolved}

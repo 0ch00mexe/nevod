@@ -314,6 +314,23 @@ def read_limited_bytes(resp: requests.Response, max_bytes: int = MAX_METADATA_BY
 # --------------------------------------------------------------------------- #
 # Безопасная распаковка ZIP (Zip Slip + Symlinks + Zip Bomb)
 # --------------------------------------------------------------------------- #
+def _decode_zip_name(info: zipfile.ZipInfo) -> str:
+    """Корректно декодирует имена файлов из старых Windows/DOS ZIP-архивов (CP866/UTF-8 без флага 0x800)."""
+    name = info.filename
+    if info.flag_bits & 0x800:
+        return name
+    try:
+        raw = name.encode("cp437")
+    except UnicodeEncodeError:
+        return name
+    for enc in ("utf-8", "cp866"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return name
+
+
 def safe_extract_zip(archive: Path, dest: Path) -> None:
     """Распаковывает ZIP в dest с проверкой Zip Slip, симлинков и zip-бомб."""
     try:
@@ -326,7 +343,8 @@ def safe_extract_zip(archive: Path, dest: Path) -> None:
         if len(infos) > MAX_ZIP_ENTRIES:
             raise SecurityError(f"в архиве слишком много элементов (>{MAX_ZIP_ENTRIES})")
 
-        names = [i.filename for i in infos if i.filename.strip("/")]
+        entries = [(i, _decode_zip_name(i)) for i in infos]
+        names = [fname for _, fname in entries if fname.strip("/")]
         tops = {n.strip("/").split("/")[0] for n in names}
         strip = (
             len(tops) == 1
@@ -338,13 +356,13 @@ def safe_extract_zip(archive: Path, dest: Path) -> None:
         total_out = 0
         total_comp = 0
 
-        for info in infos:
+        for info, fname in entries:
             # Отбрасываем символические ссылки внутри архива (Unix S_IFLNK)
             mode = (info.external_attr >> 16) & 0o170000
             if mode == stat.S_IFLNK:
-                raise SecurityError(f"в архиве обнаружена символическая ссылка: {info.filename}")
+                raise SecurityError(f"в архиве обнаружена символическая ссылка: {fname}")
 
-            rel = info.filename.strip("/")
+            rel = fname.strip("/")
             if not rel:
                 continue
             if strip:

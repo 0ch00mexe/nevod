@@ -173,6 +173,27 @@ class PathAndArchiveSecurityTest(unittest.TestCase):
             with self.assertRaises(SecurityError):
                 safe_extract_zip(bomb, base / "dest")
 
+    def test_decodes_cp866_russian_zip_filenames(self) -> None:
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cp866_zip = base / "win_cp866.zip"
+            ru_name = "Курс/РП-6_1.pdf"
+            ru_bytes = ru_name.encode("cp866")
+            placeholder = b"AAAA/BBBBBBBBBB"
+            self.assertEqual(len(ru_bytes), len(placeholder))
+            with zipfile.ZipFile(cp866_zip, "w") as zf:
+                zf.writestr(placeholder.decode("ascii"), b"%PDF-1.4 ok")
+            # Подменяем ASCII-имя в локальном и центральном заголовках на сырые CP866-байты без флага 0x800
+            raw = cp866_zip.read_bytes()
+            self.assertEqual(raw.count(placeholder), 2)
+            cp866_zip.write_bytes(raw.replace(placeholder, ru_bytes))
+
+            dest = base / "out"
+            safe_extract_zip(cp866_zip, dest)
+            extracted = dest / "Курс" / "РП-6_1.pdf"
+            self.assertTrue(extracted.is_file(), msg=f"Extracted: {list(dest.rglob('*'))}")
+            self.assertEqual(extracted.read_bytes(), b"%PDF-1.4 ok")
+
     def test_open_directory_refuses_files_and_symlinks(self) -> None:
         with TemporaryDirectory() as tmp:
             f = Path(tmp) / "payload.sh"

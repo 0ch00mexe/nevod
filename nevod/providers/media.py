@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import shutil
 import threading
 from pathlib import Path
@@ -235,7 +236,11 @@ class MediaProvider(Provider):
         # Плейлист или канал
         entries = info.get("entries")
         if entries is not None:
-            raw_list = [e for e in entries if isinstance(e, dict)]
+            raw_list = [
+                e
+                for e in itertools.islice(entries, MAX_FILES_PER_JOB + 1)
+                if isinstance(e, dict)
+            ]
             if not raw_list:
                 raise LinkError("плейлист пуст или все видео в нём скрыты")
             if len(raw_list) > MAX_FILES_PER_JOB:
@@ -383,8 +388,14 @@ class MediaProvider(Provider):
                 cur = int(d.get("downloaded_bytes") or 0)
                 prev = seen_downloaded.get(fname, 0)
                 if cur > prev:
-                    job.add_bytes(cur - prev)
+                    delta = cur - prev
+                    job.add_bytes(delta)
                     seen_downloaded[fname] = cur
+                    if rate_limiter is not None:
+                        try:
+                            rate_limiter.acquire(delta, cancel)
+                        except Cancelled:
+                            raise _YtdlpCancelled from None
             elif status == "finished":
                 cur = int(d.get("total_bytes") or d.get("downloaded_bytes") or 0)
                 prev = seen_downloaded.get(fname, 0)
@@ -421,8 +432,6 @@ class MediaProvider(Provider):
             "progress_hooks": [progress_hook],
             "postprocessor_hooks": [postprocessor_hook],
         }
-        if rate_limiter and rate_limiter.enabled:
-            opts["ratelimit"] = max(16 * 1024, int(rate_limiter.bytes_per_sec))
 
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:

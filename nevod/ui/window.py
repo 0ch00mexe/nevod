@@ -700,13 +700,18 @@ class MainWindow(QMainWindow):
             return base / safe_name(proj), True
         return base, False
 
+    def _safe_open_dir(self, path: Path | None) -> None:
+        if not path or not path.exists():
+            return
+        try:
+            open_path(path)
+        except SecurityError as exc:
+            self._show_notice(APP_NAME, str(exc), warning=True)
+
     def _open_target_dir(self) -> None:
         d, _ = self._target_dir()
         d.mkdir(parents=True, exist_ok=True)
-        try:
-            open_path(d)
-        except SecurityError as exc:
-            self._show_notice(APP_NAME, str(exc), warning=True)
+        self._safe_open_dir(d)
 
     def _load_txt_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1047,12 +1052,7 @@ class MainWindow(QMainWindow):
     def _open_row_dir(self) -> None:
         row = self.table.currentRow()
         if 0 <= row < len(self._jobs):
-            dest = self._jobs[row].dest
-            if dest and dest.exists():
-                try:
-                    open_path(dest)
-                except SecurityError as exc:
-                    self._show_notice(APP_NAME, str(exc), warning=True)
+            self._safe_open_dir(self._jobs[row].dest)
 
     def _row_context_menu(self, pos) -> None:
         row = self.table.rowAt(pos.y())
@@ -1063,12 +1063,12 @@ class MainWindow(QMainWindow):
 
         act_open = QAction("Открыть папку", self)
         act_open.setEnabled(bool(j.dest and j.dest.exists()))
-        act_open.triggered.connect(lambda: j.dest and open_path(j.dest))
+        act_open.triggered.connect(lambda: self._safe_open_dir(j.dest))
         menu.addAction(act_open)
 
         if j.junk_dest and j.junk_dest.exists():
             act_open_junk = QAction("Открыть папку _мусор", self)
-            act_open_junk.triggered.connect(lambda: j.junk_dest and open_path(j.junk_dest))
+            act_open_junk.triggered.connect(lambda: self._safe_open_dir(j.junk_dest))
             menu.addAction(act_open_junk)
 
         if j.junk_items:
